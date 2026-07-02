@@ -92,11 +92,11 @@ pub fn execute(config_dir: &Path) -> i32 {
 
                 let new_alias = format!("alias {}='{}'\n", alias_name, alias_cmd);
                 let new_content = if current_aliases.ends_with('\n') {
-                    current_aliases.clone() + &new_alias
+                    current_aliases.clone() + &*new_alias
                 } else if current_aliases.is_empty() {
                     new_alias
                 } else {
-                    current_aliases.clone() + "\n" + &new_alias
+                    current_aliases.clone() + "\n" + &*new_alias
                 };
 
                 if let Err(e) = fs::write(&aliases_file, &new_content) {

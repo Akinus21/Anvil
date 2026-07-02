@@ -80,7 +80,7 @@ fn plugin_add_local(path: &str) -> Result<(), String> {
         println!("Installed plugin '{}' from {}", name, path);
     } else if source.is_dir() {
         let name = source.file_name().unwrap().to_string_lossy();
-        let dest = plugin_dir.join(&name);
+        let dest = plugin_dir.join(&*name);
         // Copy directory contents
         copy_dir_recursive(&source, &dest)?;
         println!("Installed plugin '{}' from {}", name, path);

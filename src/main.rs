@@ -143,7 +143,7 @@ fn main() {
 
         // Run subcommand for module execution
         _ if let Some(RunSubcommand::Module { name, args }) = &args.run => {
-            run::execute(&modules_dir, &registry_path, name, args)
+            run::execute(&modules_dir, &registry_path, name, args.to_vec())
         }
 
         // None (no args) - show basic help
