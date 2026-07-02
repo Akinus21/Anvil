@@ -466,7 +466,7 @@ jobs:
         run: |
           set -o pipefail
           case "${{ needs.detect.outputs.language }}" in
-            rust)   cargo build --release --features fuse ;;
+            rust)   cargo build --release ;;
             go)     mkdir -p dist && go build -o dist/ ./... ;;
             node)   npm ci && npm run build ;;
             python) pip install build -q && python -m build ;;
@@ -710,7 +710,7 @@ jobs:
           VERSION="$VERSION"
           case "${{ needs.detect.outputs.language }}" in
             rust)
-              cargo build --release --target x86_64-unknown-linux-gnu --features fuse
+              cargo build --release --target x86_64-unknown-linux-gnu
               SRC="target/x86_64-unknown-linux-gnu/release/$BIN"
               ;;
             go)
