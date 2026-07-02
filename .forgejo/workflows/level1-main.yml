@@ -911,79 +911,61 @@ jobs:
           else
             echo "No existing formula — rendering $FORMULA_FILE"
             mkdir -p Formula
+            python3 - <<'PYEOF'
+            import os, json, sys
 
-            # Capture all template values
-            CLASS_NAME=$(python3 -c "
-            name = '$BIN'
-            print(''.join(p.capitalize() for p in name.replace('-','_').split('_')))
-            ")
-            python3 -c "
+            repo_name = os.environ.get('GITHUB_REPOSITORY', '').split('/')[-1]
+            bin_name  = os.environ.get('BIN', '')
+            version   = os.environ.get('VERSION', '')
+            src_sha   = os.environ.get('SRC_SHA', '')
+            asset_url = os.environ.get('ASSET_URL', '')
+            server_url = os.environ.get('GITHUB_SERVER_URL', '')
+            github_repo = os.environ.get('GITHUB_REPOSITORY', '')
+            x86_sha   = os.environ.get('X86_SHA', '')
+            arm_sha   = os.environ.get('ARM_SHA', '')
+
+            # Compute class_name from bin_name (e.g. "anvil-cli" -> "AnvilCli")
+            class_name = ''.join(p.capitalize() for p in bin_name.replace('-', '_').split('_'))
+
+            # Get description from package.json if present
+            desc = 'Command-line utility'
             try:
-                d = json.load(open('package.json'))
-                print(d.get('description', 'Command-line utility'))
+                with open('package.json') as f:
+                    d = json.load(f)
+                    desc = d.get('description', desc)
             except Exception:
-                print('Command-line utility')
-            " > /tmp/formula_desc.txt
-            DESC=$(cat /tmp/formula_desc.txt)
+                pass
 
-            # Write Python script via base64 to completely avoid heredoc/YAML parsing issues.
-            # The base64 string below decodes to the Python formula-rendering script.
-            python3 -c "
-            import base64, sys
-            script = base64.b64decode(sys.argv[1]).decode()
-            with open(sys.argv[2], 'w') as f:
-                f.write(script)
-            " "$(python3 -c "
-import base64
-script = '''import sys
-class_name = sys.argv[1]
-desc       = sys.argv[2]
-bin_name   = sys.argv[3]
-version    = sys.argv[4]
-src_sha    = sys.argv[5]
-asset_url  = sys.argv[6]
-server_url = sys.argv[7]
-repo       = sys.argv[8]
-x86_sha    = sys.argv[9]
-arm_sha    = sys.argv[10]
+            formula = f"""class {class_name} < Formula
+              desc "{desc}"
+              homepage "{server_url}/{github_repo}"
+              url "{asset_url}"
+              version "{version}"
+              sha256 "{src_sha}"
+              license "MIT"
 
-formula = f\"\"\"class {class_name} < Formula
-  desc \"{desc}\"
-  homepage \"{server_url}/{repo}\"
-  url \"{asset_url}\"
-  version \"{version}\"
-  sha256 \"{src_sha}\"
-  license \"MIT\"
+              bottle do
+                rebuild 1
+                root_url "{server_url}/{github_repo}/releases/download/v{version}"
+                sha256 cellar: :any_skip_relocation, x86_64_linux: "{x86_sha}"
+                sha256 cellar: :any_skip_relocation, arm64_linux:  "{arm_sha}"
+              end
 
-  bottle do
-    rebuild 1
-    root_url \"{server_url}/{repo}/releases/download/v{version}\"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: \"{x86_sha}\"
-    sha256 cellar: :any_skip_relocation, arm64_linux:  \"{arm_sha}\"
-  end
+              def install
+                bin.install "{bin_name}"
+              end
 
-  def install
-    bin.install \"{bin_name}\"
-  end
-
-  test do
-    assert_match version.to_s, shell_output(\"\#{bin}/{bin_name} --version\")
-  end
-end
-\"\"\"
-print(formula)
-'''.encode()
-print(base64.b64encode(script).decode())
-            )" /tmp/formula_render.py
-
-            # Execute the script with all arguments
-            python3 /tmp/formula_render.py \
-              "$CLASS_NAME" "$DESC" "$BIN" "$VERSION" "$SRC_SHA" \
-              "$ASSET_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" \
-              "$X86_SHA" "$ARM_SHA" > "$FORMULA_FILE"
-
+              test do
+                assert_match version.to_s, shell_output("#{{bin}}/{bin_name} --version")
+              end
+            end
+            """
+            formula_file = f"Formula/{repo_name}.rb"
+            with open(formula_file, 'w') as f:
+                f.write(formula)
+            print(formula)
+            PYEOF
             echo "rendered=true" >> "$GITHUB_OUTPUT"
-            cat "$FORMULA_FILE"
           fi
 
       - name: Commit in-repo formula
