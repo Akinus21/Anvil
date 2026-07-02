@@ -912,8 +912,7 @@ jobs:
             echo "No existing formula — rendering $FORMULA_FILE"
             mkdir -p Formula
 
-            # Capture all template values as shell variables first.
-            # DESC may span multiple lines from python output; capture via file.
+            # Capture all template values
             CLASS_NAME=$(python3 -c "
             name = '$BIN'
             print(''.join(p.capitalize() for p in name.replace('-','_').split('_')))
@@ -927,53 +926,62 @@ jobs:
             " > /tmp/formula_desc.txt
             DESC=$(cat /tmp/formula_desc.txt)
 
-            # Write the formula using Python.  Use a quoted heredoc (<<'PYEOF')
-            # so shell variables are NOT expanded inside it — all values are
-            # passed via sys.argv, keeping the heredoc clean.
-            python3 - "$CLASS_NAME" "$DESC" "$BIN" "$VERSION" "$SRC_SHA" \
-                       "$ASSET_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" \
-                       "$X86_SHA" "$ARM_SHA" > "$FORMULA_FILE" <<'PYEOF'
-            import sys
+            # Write Python script via base64 to completely avoid heredoc/YAML parsing issues.
+            # The base64 string below decodes to the Python formula-rendering script.
+            python3 -c "
+            import base64, sys
+            script = base64.b64decode(sys.argv[1]).decode()
+            with open(sys.argv[2], 'w') as f:
+                f.write(script)
+            " "$(python3 -c "
+import base64
+script = '''import sys
+class_name = sys.argv[1]
+desc       = sys.argv[2]
+bin_name   = sys.argv[3]
+version    = sys.argv[4]
+src_sha    = sys.argv[5]
+asset_url  = sys.argv[6]
+server_url = sys.argv[7]
+repo       = sys.argv[8]
+x86_sha    = sys.argv[9]
+arm_sha    = sys.argv[10]
 
-            class_name = sys.argv[1]
-            desc       = sys.argv[2]
-            bin_name   = sys.argv[3]
-            version    = sys.argv[4]
-            src_sha    = sys.argv[5]
-            asset_url  = sys.argv[6]
-            server_url = sys.argv[7]
-            repo       = sys.argv[8]
-            x86_sha    = sys.argv[9]
-            arm_sha    = sys.argv[10]
+formula = f\"\"\"class {class_name} < Formula
+  desc \"{desc}\"
+  homepage \"{server_url}/{repo}\"
+  url \"{asset_url}\"
+  version \"{version}\"
+  sha256 \"{src_sha}\"
+  license \"MIT\"
 
-            # The \# sequence turns into # after the backslash-quoted heredoc,
-            # so Ruby's string interpolation is preserved literally.
-            formula = f"""class {class_name} < Formula
-              desc "{desc}"
-              homepage "{server_url}/{repo}"
-              url "{asset_url}"
-              version "{version}"
-              sha256 "{src_sha}"
-              license "MIT"
+  bottle do
+    rebuild 1
+    root_url \"{server_url}/{repo}/releases/download/v{version}\"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: \"{x86_sha}\"
+    sha256 cellar: :any_skip_relocation, arm64_linux:  \"{arm_sha}\"
+  end
 
-              bottle do
-                rebuild 1
-                root_url "{server_url}/{repo}/releases/download/v{version}"
-                sha256 cellar: :any_skip_relocation, x86_64_linux: "{x86_sha}"
-                sha256 cellar: :any_skip_relocation, arm64_linux:  "{arm_sha}"
-              end
+  def install
+    bin.install \"{bin_name}\"
+  end
 
-              def install
-                bin.install "{bin_name}"
-              end
+  test do
+    assert_match version.to_s, shell_output(\"\#{bin}/{bin_name} --version\")
+  end
+end
+\"\"\"
+print(formula)
+'''.encode()
+print(base64.b64encode(script).decode())
+            )" /tmp/formula_render.py
 
-              test do
-                assert_match version.to_s, shell_output("\#{bin}/{bin_name} --version")
-              end
-            end
-            """
-            print(formula)
-            PYEOF
+            # Execute the script with all arguments
+            python3 /tmp/formula_render.py \
+              "$CLASS_NAME" "$DESC" "$BIN" "$VERSION" "$SRC_SHA" \
+              "$ASSET_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" \
+              "$X86_SHA" "$ARM_SHA" > "$FORMULA_FILE"
+
             echo "rendered=true" >> "$GITHUB_OUTPUT"
             cat "$FORMULA_FILE"
           fi
