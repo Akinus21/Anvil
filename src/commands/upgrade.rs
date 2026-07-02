@@ -21,6 +21,7 @@ struct RegistryJson {
     modules: Vec<RegistryModule>,
 }
 
+#[allow(dead_code)]
 #[derive(serde::Deserialize)]
 struct RegistryModule {
     id: String,

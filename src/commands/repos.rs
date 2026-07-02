@@ -16,6 +16,7 @@ struct Repo {
     is_default: bool,
 }
 
+#[allow(dead_code)]
 #[derive(serde::Deserialize)]
 struct RegistryJson {
     version: u32,
