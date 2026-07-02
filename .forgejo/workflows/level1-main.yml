@@ -911,43 +911,69 @@ jobs:
           else
             echo "No existing formula — rendering $FORMULA_FILE"
             mkdir -p Formula
+
+            # Capture all template values as shell variables first.
+            # DESC may span multiple lines from python output; capture via file.
             CLASS_NAME=$(python3 -c "
             name = '$BIN'
             print(''.join(p.capitalize() for p in name.replace('-','_').split('_')))
             ")
-            DESC=$(python3 -c "
+            python3 -c "
             try:
                 d = json.load(open('package.json'))
                 print(d.get('description', 'Command-line utility'))
             except Exception:
                 print('Command-line utility')
-            ")
+            " > /tmp/formula_desc.txt
+            DESC=$(cat /tmp/formula_desc.txt)
 
-            cat > "$FORMULA_FILE" << FORMULA
-            class ${CLASS_NAME} < Formula
-              desc "${DESC}"
-              homepage "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-              url "$ASSET_URL"
-              version "$VERSION"
-              sha256 "$SRC_SHA"
+            # Write the formula using Python.  Use a quoted heredoc (<<'PYEOF')
+            # so shell variables are NOT expanded inside it — all values are
+            # passed via sys.argv, keeping the heredoc clean.
+            python3 - "$CLASS_NAME" "$DESC" "$BIN" "$VERSION" "$SRC_SHA" \
+                       "$ASSET_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" \
+                       "$X86_SHA" "$ARM_SHA" > "$FORMULA_FILE" <<'PYEOF'
+            import sys
+
+            class_name = sys.argv[1]
+            desc       = sys.argv[2]
+            bin_name   = sys.argv[3]
+            version    = sys.argv[4]
+            src_sha    = sys.argv[5]
+            asset_url  = sys.argv[6]
+            server_url = sys.argv[7]
+            repo       = sys.argv[8]
+            x86_sha    = sys.argv[9]
+            arm_sha    = sys.argv[10]
+
+            # The \# sequence turns into # after the backslash-quoted heredoc,
+            # so Ruby's string interpolation is preserved literally.
+            formula = f"""class {class_name} < Formula
+              desc "{desc}"
+              homepage "{server_url}/{repo}"
+              url "{asset_url}"
+              version "{version}"
+              sha256 "{src_sha}"
               license "MIT"
 
               bottle do
                 rebuild 1
-                root_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION"
-                sha256 cellar: :any_skip_relocation, x86_64_linux: "$X86_SHA"
-                sha256 cellar: :any_skip_relocation, arm64_linux:  "$ARM_SHA"
+                root_url "{server_url}/{repo}/releases/download/v{version}"
+                sha256 cellar: :any_skip_relocation, x86_64_linux: "{x86_sha}"
+                sha256 cellar: :any_skip_relocation, arm64_linux:  "{arm_sha}"
               end
 
               def install
-                bin.install "${BIN}"
+                bin.install "{bin_name}"
               end
 
               test do
-                assert_match version.to_s, shell_output("#{bin}/${BIN} --version")
+                assert_match version.to_s, shell_output("\#{bin}/{bin_name} --version")
               end
             end
-            FORMULA
+            """
+            print(formula)
+            PYEOF
             echo "rendered=true" >> "$GITHUB_OUTPUT"
             cat "$FORMULA_FILE"
           fi
