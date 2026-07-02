@@ -9,6 +9,15 @@ use rhai::{Array, Dynamic, Engine};
 /// Sandbox root directory for plugin file operations.
 static SANDBOX_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
+/// Module information accessible from Rhai scripts.
+#[derive(Debug, Clone)]
+pub struct ModuleInfo {
+    pub name: String,
+    pub alias: Option<String>,
+    pub executable: Option<String>,
+    pub flags: Vec<String>,
+}
+
 /// Initializes the sandbox root directory.
 fn get_sandbox_root() -> &'static PathBuf {
     SANDBOX_ROOT.get_or_init(|| dirs::config_dir()
@@ -100,6 +109,83 @@ fn exec_module(module_name: &str, flag: &str) -> Result<bool, String> {
     Err(format!("exec_module('{}', '{}') not yet implemented", module_name, flag))
 }
 
+/// Helper to extract a value from an XML tag.
+fn extract_xml_tag(content: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+
+    if let Some(start) = content.find(&open) {
+        let after_open = &content[start + open.len()..];
+        if let Some(end) = after_open.find(&close) {
+            return Some(after_open[..end].to_string());
+        }
+    }
+    None
+}
+
+/// API function: lists all available module names.
+fn list_modules() -> Vec<String> {
+    let modules_dir = dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("~/.anvil"))
+        .join("anvil")
+        .join("modules");
+
+    let mut modules = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&modules_dir) {
+        for entry in entries.flatten() {
+            if entry.path().is_dir() {
+                if let Some(name) = entry.path().file_name().and_then(|n| n.to_str()) {
+                    modules.push(name.to_string());
+                }
+            }
+        }
+    }
+    modules.sort();
+    modules
+}
+
+/// API function: retrieves information about a specific module.
+fn get_module(name: &str) -> Result<ModuleInfo, String> {
+    let modules_dir = dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("~/.anvil"))
+        .join("anvil")
+        .join("modules")
+        .join(name);
+
+    let manifest_path = modules_dir.join("manifest.xml");
+
+    if !manifest_path.exists() {
+        return Err(format!("Module '{}' not found", name));
+    }
+
+    let content = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Failed to read manifest: {}", e))?;
+
+    let module_name = extract_xml_tag(&content, "name").unwrap_or_else(|| name.to_string());
+    let alias = extract_xml_tag(&content, "alias");
+    let executable = extract_xml_tag(&content, "executable");
+
+    let mut flags = Vec::new();
+    let mut search = content.as_str();
+    while let Some(start) = search.find("<flag>") {
+        let after_start = &search[start + 6..];
+        if let Some(end) = after_start.find("</flag>") {
+            let flag = &after_start[..end];
+            flags.push(flag.to_string());
+            search = &after_start[end..];
+        } else {
+            break;
+        }
+    }
+
+    Ok(ModuleInfo {
+        name: module_name,
+        alias,
+        executable,
+        flags,
+    })
+}
+
 /// Wrapper around the Rhai script engine with Anvil-specific APIs.
 pub struct ScriptEngine {
     engine: Engine,
@@ -158,6 +244,14 @@ impl ScriptEngine {
         // exec_module(module_name, flag) — runs another plugin by name
         self.engine
             .register_fn("exec_module", exec_module);
+
+        // list_modules() — lists all available module names
+        self.engine
+            .register_fn("list_modules", list_modules);
+
+        // get_module(name) — retrieves information about a specific module
+        self.engine
+            .register_fn("get_module", get_module);
     }
 
     /// Returns a reference to the underlying Rhai engine.

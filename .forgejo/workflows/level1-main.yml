@@ -911,79 +911,9 @@ jobs:
           else
             echo "No existing formula — rendering $FORMULA_FILE"
             mkdir -p Formula
-
-            # Capture all template values
-            CLASS_NAME=$(python3 -c "
-            name = '$BIN'
-            print(''.join(p.capitalize() for p in name.replace('-','_').split('_')))
-            ")
-            python3 -c "
-            try:
-                d = json.load(open('package.json'))
-                print(d.get('description', 'Command-line utility'))
-            except Exception:
-                print('Command-line utility')
-            " > /tmp/formula_desc.txt
-            DESC=$(cat /tmp/formula_desc.txt)
-
-            # Write Python script via base64 to completely avoid heredoc/YAML parsing issues.
-            # The base64 string below decodes to the Python formula-rendering script.
-            python3 -c "
-            import base64, sys
-            script = base64.b64decode(sys.argv[1]).decode()
-            with open(sys.argv[2], 'w') as f:
-                f.write(script)
-            " "$(python3 -c "
-import base64
-script = '''import sys
-class_name = sys.argv[1]
-desc       = sys.argv[2]
-bin_name   = sys.argv[3]
-version    = sys.argv[4]
-src_sha    = sys.argv[5]
-asset_url  = sys.argv[6]
-server_url = sys.argv[7]
-repo       = sys.argv[8]
-x86_sha    = sys.argv[9]
-arm_sha    = sys.argv[10]
-
-formula = f\"\"\"class {class_name} < Formula
-  desc \"{desc}\"
-  homepage \"{server_url}/{repo}\"
-  url \"{asset_url}\"
-  version \"{version}\"
-  sha256 \"{src_sha}\"
-  license \"MIT\"
-
-  bottle do
-    rebuild 1
-    root_url \"{server_url}/{repo}/releases/download/v{version}\"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: \"{x86_sha}\"
-    sha256 cellar: :any_skip_relocation, arm64_linux:  \"{arm_sha}\"
-  end
-
-  def install
-    bin.install \"{bin_name}\"
-  end
-
-  test do
-    assert_match version.to_s, shell_output(\"\#{bin}/{bin_name} --version\")
-  end
-end
-\"\"\"
-print(formula)
-'''.encode()
-print(base64.b64encode(script).decode())
-            )" /tmp/formula_render.py
-
-            # Execute the script with all arguments
-            python3 /tmp/formula_render.py \
-              "$CLASS_NAME" "$DESC" "$BIN" "$VERSION" "$SRC_SHA" \
-              "$ASSET_URL" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" \
-              "$X86_SHA" "$ARM_SHA" > "$FORMULA_FILE"
-
+            python3 -c "import base64; open('/tmp/formula_render.py','wb').write(base64.b64decode('aW1wb3J0IG9zLCBqc29uCgpkaXI9b3MuZ2V0ZW52KCdHSVRIVUJfUkVQT1NJVE9SWScsICcnKQpyZXBvX25hbWU9ZGlyLnNwbGl0KCcvJylbLTFdCmJpbl9uYW1lPW9zLmdldGVudignQklOJScsICcnKQp2ZXJzaW9uPW9zLmdldGVudignVkVSU0lPTicsICcnKQpzcmNfc2hhPW9zLmdldGVudignU1JDX1NIQScsICcnKQphc3NldF91cmw9b3MuZ2V0ZW52KCdBU1NFVF9VUkwnLCAnJykKc2VydmVyX3VybD1vcy5nZXRlbnYoJ0dJVEhVQl9TRVJWRVJfVVJMJywgJycpCmdpdGh1Yl9yZXBvPW9zLmdldGVudignR0lUSFVCX1JlcG9zaXRPUlknLCAnJykKeDg2X3NoYT1vcy5nZXRlbnYoJ1g4Nl9TSEEnLCAnJykKYXJtX3NoYT1vcy5nZXRlbnYoJ0FSTV9TSEEnLCAnJykKCmNsYXNzX25hbWU9Jycuam9pbihwLmNhcGl0YWxpemUoKSBmb3IgcCBpbiBiaW5fbmFtZS5yZXBsYWNlKCctJywgJ18nKS5zcGxpdCgnXycpKQoKZGVzYz0nQ29tbWFuZC1saW5lIHV0aWxpdHknCnRyeToKICAgIHdpdGggb3BlbigncGFja2FnZS5qc29uJykgYXMgZjoKICAgICAgICBkPWpzb24ubG9hZChmKQogICAgICAgIGRlc2M9ZC5nZXQoJ2Rlc2NyaXB0aW9uJywgZGVzYykKZXhjZXB0OgogICAgcGFzcwoKbGluZXM9WwogICAgImNsYXNzICIrY2xhc3NfbmFtZSsiIDwgRm9ybXVsYSIsCiAgICAiICBkZXNjIFwiIitkZXNjKyJcIiIsCiAgICAiICBob21lcGFnZSBcIiIrc2VydmVyX3VybCsiLyIrc2VydmVyX3VybCsnLydnaXRodWJfcmVwbysiXCIiLAogICAgIiAgdXJsIFwiIithc3NldF91cmwrIlwiIiwKICAgICIgIHZlcnNpb24gXCIiK3ZlcnNpb24rIlwiIiwKICAgICIgIHNoYTI1NiBcIiIrc3JjX3NoYSsiXCIiLAogICAgIiAgbGljZW5zZSBcIk1JVFwiIiwKICAgICIiLAogICAgIiAgYm90dGxlIGRvIiwKICAgICIgICAgcmVidWlsZCAxIiwKICAgICIgICAgcm9vdF91cmwgXCIiK3NlcnZlcl91cmwrIi8iK2dpdGh1Yl9yZXBvKyIvcmVsZWFzZXMvZG93bmxvYWQvdisiK3ZlcnNpb24rIlwiIiwKICAgICIgICAgc2hhMjU2IGNlbGxhciA6IGFueV9za2lwX3JlbG9jYXRpb24sIHg4Nl9saW51eDogXCIiK3g4Nl9zaGErIlwiIiwKICAgICIgICAgc2hhMjU2IGNlbGxhciA6IGFueV9za2lwX3JlbG9jYXRpb24sIGFybTY0X2xpbnV4OiBcIiIrYXJtX3NoYSsiXCIiLAogICAgIiAgZW5kIiwKICAgICIiLAogICAgIiAgZGVmIGluc3RhbGwiLAogICAgIiAgICBiaW4uaW5zdGFsbCBcIiIra2Jpbl9uYW1lKyJcIiIsCiAgICAiICBlbmQiLAogICAgIiIsCiAgICAiICB0ZXN0IGRvIiwKICAgICIgIGFzc2VydF9tYXRjaCB2ZXJzaW9uLnRvX3MsIHNoZWxsX291dHB1dCgiXFwie2Jpbn06IiArIGJpbl9uYW1lICsgIiAtLXZlcnNpb24iKSIsCiAgICAiICBlbmQiLAogICAgImVuZCIsCl0KCmZvcm11bGE9J1xuJy5qb2luKGxpbmVzKSsnXG4nCm9wZW4oIkZvcm11bGEvIityZXBvX25hbWUrIi5yYiIsICJ3Iikud3JpdGUoZm9ybXVsYSkKcHJpbnQoZm9ybXVsYSkK'.encode()))"
+            python3 /tmp/formula_render.py
             echo "rendered=true" >> "$GITHUB_OUTPUT"
-            cat "$FORMULA_FILE"
           fi
 
       - name: Commit in-repo formula
