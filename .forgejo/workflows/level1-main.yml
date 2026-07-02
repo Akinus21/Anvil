@@ -912,70 +912,9 @@ jobs:
             echo "No existing formula — rendering $FORMULA_FILE"
             mkdir -p Formula
 
-            # Step 1: Write the Python script to a file using a Python heredoc.
-            # We use python3 -c with -c CODE so NO shell heredoc is involved.
-            python3 -c 'import os
-cls = """import os, json, sys
-
-repo_name = os.environ.get("GITHUB_REPOSITORY", "").split("/")[-1]
-bin_name  = os.environ.get("BIN", "")
-version   = os.environ.get("VERSION", "")
-src_sha   = os.environ.get("SRC_SHA", "")
-asset_url = os.environ.get("ASSET_URL", "")
-server_url = os.environ.get("GITHUB_SERVER_URL", "")
-github_repo = os.environ.get("GITHUB_REPOSITORY", "")
-x86_sha   = os.environ.get("X86_SHA", "")
-arm_sha   = os.environ.get("ARM_SHA", "")
-
-class_name = "".join(p.capitalize() for p in bin_name.replace("-", "_").split("_"))
-
-desc = "Command-line utility"
-try:
-    with open("package.json") as f:
-        d = json.load(f)
-        desc = d.get("description", desc)
-except Exception:
-    pass
-
-lines = [
-    "class " + class_name + " < Formula",
-    "  desc \"" + desc + "\"",
-    "  homepage \"" + server_url + "/" + github_repo + "\"",
-    "  url \"" + asset_url + "\"",
-    "  version \"" + version + "\"",
-    "  sha256 \"" + src_sha + "\"",
-    "  license \"MIT\"",
-    "",
-    "  bottle do",
-    "    rebuild 1",
-    "    root_url \"" + server_url + "/" + github_repo + "/releases/download/v" + version + "\"",
-    "    sha256 cellar: :any_skip_relocation, x86_64_linux: \"" + x86_sha + "\"",
-    "    sha256 cellar: :any_skip_relocation, arm64_linux:  \"" + arm_sha + "\"",
-    "  end",
-    "",
-    "  def install",
-    "    bin.install \"" + bin_name + "\"",
-    "  end",
-    "",
-    "  test do",
-    "    assert_match version.to_s, shell_output(\"\\#{bin}/" + bin_name + " --version\")",
-    "  end",
-    "end",
-]
-
-formula = "\\n".join(lines) + "\\n"
-formula_file = "Formula/" + repo_name + ".rb"
-with open(formula_file, "w") as f:
-    f.write(formula)
-print(formula)
-"""
-with open("/tmp/formula_render.py", "w") as f:
-    f.write(cls)
-'
-
-            # Step 2: Run the script — it reads env vars and writes Formula/<name>.rb
+            # Write Python script via base64 — completely avoids YAML/shell quoting issues.
+            python3 -c "import base64; open('/tmp/formula_render.py','wb').write(base64.b64decode('aW1wb3J0IG9zLCBqc29uCgpkaXI9b3MuZ2V0ZW52KCJHSVRIVUJfUkVQT1NJVE9SWSIsIiIpCnJlcG9fbmFtZT1kaXIuc3BsaXQoIi8iKVstMV0KYmluX25hbWU9b3MuZ2V0ZW52KCJCSU4iLCIiKQp2ZXJzaW9uPW9zLmdldGVudigiVkVSU0lPTiIsIiIpCnNyY19zaGE9b3MuZ2V0ZW52KCJTUkNfU0hBIiwiIikKYXNzZXRfdXJsPW9zLmdldGVudigiQVNTRVRfVVJMIiwiIikKc2VydmVyX3VybD1vcy5nZXRlbnYoIkdJVEhVQl9TRVJWRVJfVVJMIiwiIikKZ2l0aHViX3JlcG89b3MuZ2V0ZW52KCJHSVRIVUJfUkVQT1NJVE9SWSIsIiIpCng4Nl9zaGE9b3MuZ2V0ZW52KCJYODZfU0hBIiwiIikKYXJtX3NoYT1vcy5nZXRlbnYoIkFSTV9TSEEiLCIiKQoKY2xhc3NfbmFtZT0iIi5qb2luKHAuY2FwaXRhbGl6ZSgpIGZvciBwIGluIGJpbl9uYW1lLnJlcGxhY2UoIi0iLCJfIikuc3BsaXQoIl8iKSkKCmRlc2M9IkNvbW1hbmQtbGluZSB1dGlsaXR5Igp0cnk6CiAgd2l0aCBvcGVuKCJwYWNrYWdlLmpzb24iKSBhcyBmOgogICAgZD1qc29uLmxvYWQoZikKICAgIGRlc2M9ZC5nZXQoImRlc2NyaXB0aW9uIixkZXNjKQpleGNlcHQ6CiAgcGFzcwoKbGluZXM9WwogICJjbGFzcyAiK2NsYXNzX25hbWUrIiA8IEZvcm11bGEiLAogICIgIGRlc2MgXCIiK2Rlc2MrIlwiIiwKICAiICBob21lcGFnZSBcIiIrc2VydmVyX3VybCsiLyIrZ2l0aHViX3JlcG8rIlwiIiwKICAiICB1cmwgXCIiK2Fzc2V0X3VybCsiXCIiLAogICIgIHZlcnNpb24gXCIiK3ZlcnNpb24rIlwiIiwKICAiICBzaGEyNTYgXCIiK3NyY19zaGErIlwiIiwKICAiICBsaWNlbnNlIFwiTUlUXCIiLAogICIiLAogICIgIGJvdHRsZSBkbyIsCiAgIiAgICByZWJ1aWxkIDEiLAogICIgICAgcm9vdF91cmwgXCIiK3NlcnZlcl91cmwrIi8iK2dpdGh1Yl9yZXBvKyIvcmVsZWFzZXMvZG93bmxvYWQvdiIrdmVyc2lvbisiXCIiLAogICIgICAgc2hhMjU2IGNlbGxhcjogOmFueV9za2lwX3JlbG9jYXRpb24sIHg4Nl82NF9saW51eDogXCIiK3g4Nl9zaGErIlwiIiwKICAiICAgIHNoYTI1NiBjZWxsYXI6IDphbnlfc2tpcF9yZWxvY2F0aW9uLCBhcm02NF9saW51eDogIFwiIithcm1fc2hhKyJcIiIsCiAgIiAgZW5kIiwKICAiIiwKICAiICBkZWYgaW5zdGFsbCIsCiAgIiAgICBiaW4uaW5zdGFsbCBcIiIrYmluX25hbWUrIlwiIiwKICAiICBlbmQiLAogICIiLAogICIgIHRlc3QgZG8iLAogICIgICAgYXNzZXJ0X21hdGNoIHZlcnNpb24udG9fcywgc2hlbGxfb3V0cHV0KCJcXCN7YmlufToiICsgYmluX25hbWUgKyAiIC0tdmVyc2lvbiIpIiwKICAiICBlbmQiLAogICJlbmQiLApdCgpmb3JtdWxhPSIKIi5qb2luKGxpbmVzKSsiCiIKb3BlbigiRm9ybXVsYS8iK3JlcG9fbmFtZSsiLnJiIiwidyIpLndyaXRlKGZvcm11bGEpCnByaW50KGZvcm11bGEpCg==')"m9wZW4oIkZvcm11bGEvIityZXBvX25hbWUrIi5yYiIsICJ3Iikud3JpdGUoZm9ybXVsYSkKcHJpbnQoZm9ybXVsYSkK'.encode()))"
             python3 /tmp/formula_render.py
-
             echo "rendered=true" >> "$GITHUB_OUTPUT"
           fi
 
