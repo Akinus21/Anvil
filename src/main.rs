@@ -6,19 +6,17 @@ mod modules;
 mod plugins;
 mod registry;
 
-use commands::{add, build_command, completions, edit, edit_aliases, list, rm, update, doctor, run, completion, repos, autoupdate, upgrade, help_cmd};
+use commands::{build_command, edit, edit_aliases, list, update, doctor, run};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(clap::Subcommand, Debug)]
-enum PluginSubcommand {
-    List,
-    Add { source: String },
-    Remove { name: String },
-    Enable { name: String },
-    Disable { name: String },
-    Run { name: String },
-    Search { query: String },
+enum RunSubcommand {
+    Module {
+        name: String,
+        #[arg(allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 #[derive(Parser, Debug)]
@@ -26,93 +24,36 @@ enum PluginSubcommand {
 struct Args {
     #[arg(short, long, help = "Print debug info")]
     debug: bool,
-    #[command(subcommand)]
-    subcommand: Option<Subcommand>,
-}
 
-#[derive(clap::Subcommand, Debug)]
-enum Subcommand {
-    Add {
-        #[arg(hide = true)]
-        command: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    Edit {
-        #[arg(hide = true)]
-        command: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    EditAliases,
-    Completions {
-        #[arg(hide = true)]
-        command: Option<String>,
-        #[arg(hide = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    Completion {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    BuildCommand,
-    #[command(hide = true)]
-    _Compdata,
-    Rm { name: String },
-    Update,
-    List,
-    Doctor {
-        #[arg(long)]
-        no_fix: bool,
-        #[arg(long)]
-        dry_run: bool,
-    },
-    Help {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    Plugin {
-        #[command(flatten)]
-        subcommand: PluginSubcommand,
-    },
-    Autoupdate {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    Upgrade {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    Repos {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    AddRepo {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    ListRepos,
-    SearchMods {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    InstallMods {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    AddMod {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    UpdateMod {
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    Run {
-        module_name: String,
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
+    // Flag-style built-in commands
+    #[arg(long, help = "List installed modules")]
+    list: bool,
+    #[arg(long, help = "List installed plugins")]
+    plugins: bool,
+    #[arg(long, help = "Add a plugin from source")]
+    add_plugin: Option<String>,
+    #[arg(long, help = "Remove a plugin by name")]
+    rm_plugin: Option<String>,
+    #[arg(long, help = "Update the module registry")]
+    update: bool,
+    #[arg(long, help = "Diagnose and fix issues")]
+    doctor: bool,
+    #[arg(long, help = "Edit module aliases")]
+    edit_aliases: bool,
+    #[arg(long, help = "Edit a module manifest")]
+    edit: Option<String>,
+    #[arg(long, help = "Build a new command interactively")]
+    build_command: bool,
+
+    // run subcommand for module execution
+    #[command(subcommand)]
+    run: Option<RunSubcommand>,
+
+    // Plugin passthrough: positional args for plugin execution
+    #[arg(last = true)]
+    plugin_name: Option<String>,
+    #[arg(last = true)]
+    plugin_args: Vec<String>,
 }
 
 fn get_config_dir() -> PathBuf {
@@ -153,125 +94,61 @@ fn main() {
         eprintln!("Log file: {:?}", get_log_path());
     }
 
-    let exit_code = match args.subcommand {
-        Some(Subcommand::Add { command, args }) => {
-            add::execute(&config_dir, &modules_dir, &registry_path, &args)
-        }
-        Some(Subcommand::Edit { command, args }) => {
-            edit::execute(&modules_dir, &registry_path, args.first().cloned())
-        }
-        Some(Subcommand::EditAliases) => edit_aliases::execute(&config_dir),
-        Some(Subcommand::Completions { command, args }) => {
-            let shell = args.first().map(|s| s.as_str()).unwrap_or("bash");
-            match completions::execute(shell) {
-                Ok(script) => {
-                    println!("{}", script);
-                    0
-                }
-                Err(e) => {
-                    eprintln!("{}", e);
-                    1
-                }
-            }
-        }
-        Some(Subcommand::_Compdata) => {
-            // Internal command for completion scripts
-            println!("{}", completions::execute_compdata(&modules_dir, &registry_path));
+    // Helper closure for plugin passthrough
+    let plugin_passthrough = |name: &str| {
+        if let Err(e) = crate::plugins::commands::plugin_run(name) {
+            eprintln!("Error: {}", e);
+            1
+        } else {
             0
         }
-        Some(Subcommand::Completion { args }) => completion::execute(&config_dir, args),
-        Some(Subcommand::AddRepo { args }) | Some(Subcommand::Repos { args }) => {
-            repos::execute(&config_dir, std::iter::once("add-repo".to_string()).chain(args).collect())
+    };
+
+    let exit_code = match () {
+        // Debug flag - already handled above
+        _ if args.debug => 0,
+
+        // Flag-style built-in commands
+        _ if args.list => list::execute(&modules_dir),
+        _ if args.plugins => {
+            crate::plugins::commands::plugin_list();
+            0
         }
-        Some(Subcommand::ListRepos) => {
-            repos::execute(&config_dir, vec!["list-repos".to_string()])
-        }
-        Some(Subcommand::SearchMods { args }) => {
-            repos::execute(&config_dir, std::iter::once("search-mods".to_string()).chain(args).collect())
-        }
-        Some(Subcommand::InstallMods { args }) => {
-            repos::execute(&config_dir, std::iter::once("install-mods".to_string()).chain(args).collect())
-        }
-        Some(Subcommand::AddMod { args }) => {
-            repos::execute(&config_dir, std::iter::once("add-mod".to_string()).chain(args).collect())
-        }
-        Some(Subcommand::UpdateMod { args }) => {
-            repos::execute(&config_dir, std::iter::once("update-mod".to_string()).chain(args).collect())
-        }
-        Some(Subcommand::Autoupdate { args }) => autoupdate::execute(&config_dir, args),
-        Some(Subcommand::Upgrade { args }) => upgrade::execute(&config_dir, args),
-        Some(Subcommand::BuildCommand) => build_command::execute(&modules_dir, &registry_path),
-        Some(Subcommand::Rm { name }) => rm::execute(&modules_dir, &registry_path, Some(name)),
-        Some(Subcommand::Update) => update::execute(&modules_dir, &registry_path),
-        Some(Subcommand::List) => list::execute(&modules_dir),
-        Some(Subcommand::Doctor { no_fix, dry_run }) => {
-            doctor::execute(&config_dir, &modules_dir, no_fix || dry_run)
-        }
-        Some(Subcommand::Help { args }) => help_cmd::execute(&modules_dir, &registry_path, &args),
-        Some(Subcommand::Plugin { subcommand }) => match subcommand {
-            PluginSubcommand::List => {
-                crate::plugins::commands::plugin_list();
+        _ if let Some(source) = &args.add_plugin => {
+            if let Err(e) = crate::plugins::commands::plugin_add(source) {
+                eprintln!("Error: {}", e);
+                1
+            } else {
                 0
             }
-            PluginSubcommand::Add { source } => {
-                if let Err(e) = crate::plugins::commands::plugin_add(&source) {
-                    eprintln!("Error: {}", e);
-                    1
-                } else {
-                    0
-                }
-            }
-            PluginSubcommand::Remove { name } => {
-                if let Err(e) = crate::plugins::commands::plugin_remove(&name) {
-                    eprintln!("Error: {}", e);
-                    1
-                } else {
-                    0
-                }
-            }
-            PluginSubcommand::Enable { name } => {
-                if let Err(e) = crate::plugins::commands::plugin_enable(&name) {
-                    eprintln!("Error: {}", e);
-                    1
-                } else {
-                    0
-                }
-            }
-            PluginSubcommand::Disable { name } => {
-                if let Err(e) = crate::plugins::commands::plugin_disable(&name) {
-                    eprintln!("Error: {}", e);
-                    1
-                } else {
-                    0
-                }
-            }
-            PluginSubcommand::Run { name } => {
-                if let Err(e) = crate::plugins::commands::plugin_run(&name) {
-                    eprintln!("Error: {}", e);
-                    1
-                } else {
-                    0
-                }
-            }
-            PluginSubcommand::Search { query } => {
-                crate::plugins::commands::plugin_search(&query);
+        }
+        _ if let Some(name) = &args.rm_plugin => {
+            if let Err(e) = crate::plugins::commands::plugin_remove(name) {
+                eprintln!("Error: {}", e);
+                1
+            } else {
                 0
             }
-        },
-        Some(Subcommand::Run { module_name, args }) => {
-            run::execute(&modules_dir, &registry_path, &module_name, &args)
         }
-        None => {
-            println!("Anvil - Modular CLI tool runner\n");
-            println!("Commands:");
-            println!("  add      Add a script as a module");
-            println!("  edit     Edit a module's manifest");
-            println!("  list     List installed modules");
-            println!("  rm       Remove a module");
-            println!("  update   Rebuild the registry");
-            println!("  doctor   Diagnose and auto-fix issues\n");
-            println!("  plugin   Manage plugins (list, add, remove, enable, disable, run, search)\n");
-            println!("Run 'anvil <module> [args]' to execute a module.");
+        _ if args.update => update::execute(&modules_dir, &registry_path),
+        _ if args.doctor => doctor::execute(&config_dir, &modules_dir, false),
+        _ if args.edit_aliases => edit_aliases::execute(&config_dir),
+        _ if let Some(name) = &args.edit => edit::execute(&modules_dir, &registry_path, Some(name.clone())),
+        _ if args.build_command => build_command::execute(&modules_dir, &registry_path),
+
+        // Plugin passthrough (must check before run subcommand)
+        _ if let Some(name) = &args.plugin_name => {
+            plugin_passthrough(name)
+        }
+
+        // Run subcommand for module execution
+        _ if let Some(RunSubcommand::Module { name, args }) = &args.run => {
+            run::execute(&modules_dir, &registry_path, name, args)
+        }
+
+        // None (no args) - show basic help
+        _ => {
+            println!("Anvil - Modular CLI tool runner");
             0
         }
     };
