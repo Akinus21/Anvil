@@ -911,60 +911,71 @@ jobs:
           else
             echo "No existing formula — rendering $FORMULA_FILE"
             mkdir -p Formula
-            python3 - <<'PYEOF'
-            import os, json, sys
 
-            repo_name = os.environ.get('GITHUB_REPOSITORY', '').split('/')[-1]
-            bin_name  = os.environ.get('BIN', '')
-            version   = os.environ.get('VERSION', '')
-            src_sha   = os.environ.get('SRC_SHA', '')
-            asset_url = os.environ.get('ASSET_URL', '')
-            server_url = os.environ.get('GITHUB_SERVER_URL', '')
-            github_repo = os.environ.get('GITHUB_REPOSITORY', '')
-            x86_sha   = os.environ.get('X86_SHA', '')
-            arm_sha   = os.environ.get('ARM_SHA', '')
+            # Step 1: Write the Python script to a file using a Python heredoc.
+            # We use python3 -c with -c CODE so NO shell heredoc is involved.
+            python3 -c 'import os
+cls = """import os, json, sys
 
-            # Compute class_name from bin_name (e.g. "anvil-cli" -> "AnvilCli")
-            class_name = ''.join(p.capitalize() for p in bin_name.replace('-', '_').split('_'))
+repo_name = os.environ.get("GITHUB_REPOSITORY", "").split("/")[-1]
+bin_name  = os.environ.get("BIN", "")
+version   = os.environ.get("VERSION", "")
+src_sha   = os.environ.get("SRC_SHA", "")
+asset_url = os.environ.get("ASSET_URL", "")
+server_url = os.environ.get("GITHUB_SERVER_URL", "")
+github_repo = os.environ.get("GITHUB_REPOSITORY", "")
+x86_sha   = os.environ.get("X86_SHA", "")
+arm_sha   = os.environ.get("ARM_SHA", "")
 
-            # Get description from package.json if present
-            desc = 'Command-line utility'
-            try:
-                with open('package.json') as f:
-                    d = json.load(f)
-                    desc = d.get('description', desc)
-            except Exception:
-                pass
+class_name = "".join(p.capitalize() for p in bin_name.replace("-", "_").split("_"))
 
-            formula = f"""class {class_name} < Formula
-              desc "{desc}"
-              homepage "{server_url}/{github_repo}"
-              url "{asset_url}"
-              version "{version}"
-              sha256 "{src_sha}"
-              license "MIT"
+desc = "Command-line utility"
+try:
+    with open("package.json") as f:
+        d = json.load(f)
+        desc = d.get("description", desc)
+except Exception:
+    pass
 
-              bottle do
-                rebuild 1
-                root_url "{server_url}/{github_repo}/releases/download/v{version}"
-                sha256 cellar: :any_skip_relocation, x86_64_linux: "{x86_sha}"
-                sha256 cellar: :any_skip_relocation, arm64_linux:  "{arm_sha}"
-              end
+lines = [
+    "class " + class_name + " < Formula",
+    "  desc \"" + desc + "\"",
+    "  homepage \"" + server_url + "/" + github_repo + "\"",
+    "  url \"" + asset_url + "\"",
+    "  version \"" + version + "\"",
+    "  sha256 \"" + src_sha + "\"",
+    "  license \"MIT\"",
+    "",
+    "  bottle do",
+    "    rebuild 1",
+    "    root_url \"" + server_url + "/" + github_repo + "/releases/download/v" + version + "\"",
+    "    sha256 cellar: :any_skip_relocation, x86_64_linux: \"" + x86_sha + "\"",
+    "    sha256 cellar: :any_skip_relocation, arm64_linux:  \"" + arm_sha + "\"",
+    "  end",
+    "",
+    "  def install",
+    "    bin.install \"" + bin_name + "\"",
+    "  end",
+    "",
+    "  test do",
+    "    assert_match version.to_s, shell_output(\"\\#{bin}/" + bin_name + " --version\")",
+    "  end",
+    "end",
+]
 
-              def install
-                bin.install "{bin_name}"
-              end
+formula = "\\n".join(lines) + "\\n"
+formula_file = "Formula/" + repo_name + ".rb"
+with open(formula_file, "w") as f:
+    f.write(formula)
+print(formula)
+"""
+with open("/tmp/formula_render.py", "w") as f:
+    f.write(cls)
+'
 
-              test do
-                assert_match version.to_s, shell_output("#{{bin}}/{bin_name} --version")
-              end
-            end
-            """
-            formula_file = f"Formula/{repo_name}.rb"
-            with open(formula_file, 'w') as f:
-                f.write(formula)
-            print(formula)
-            PYEOF
+            # Step 2: Run the script — it reads env vars and writes Formula/<name>.rb
+            python3 /tmp/formula_render.py
+
             echo "rendered=true" >> "$GITHUB_OUTPUT"
           fi
 
