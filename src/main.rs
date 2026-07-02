@@ -10,7 +10,7 @@ use commands::{add, build_command, completions, edit, edit_aliases, list, rm, up
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(clap::Subcommand, Debug)]
+#[derive(Parser, Debug)]
 enum PluginSubcommand {
     List,
     Add { source: String },
@@ -72,7 +72,7 @@ enum Subcommand {
         args: Vec<String>,
     },
     Plugin {
-        #[command(flatten)]
+        #[command(subcommand)]
         subcommand: PluginSubcommand,
     },
     Autoupdate {
@@ -259,7 +259,7 @@ fn main() {
             }
         },
         Some(Subcommand::Run { module_name, args }) => {
-            run::execute(&modules_dir, &registry_path, &module_name, &args)
+            run::execute(&modules_dir, &registry_path, &module_name, args)
         }
         None => {
             println!("Anvil - Modular CLI tool runner\n");

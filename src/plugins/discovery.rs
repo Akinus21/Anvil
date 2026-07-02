@@ -22,7 +22,7 @@ pub fn discover_plugins() -> Vec<Plugin> {
                 .filter_map(|entry| {
                     let path = entry.path();
                     if is_plugin_dir(&path) || is_rhai_file(&path) {
-                        Some(plugin_from_path(&path))
+                        Some(plugin_from_path(path))
                     } else {
                         None
                     }

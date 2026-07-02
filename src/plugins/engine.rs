@@ -91,7 +91,7 @@ fn set_config(key: &str, value: &str) -> Result<bool, String> {
 }
 
 /// API function: executes a shell command
-fn run_command(cmd: &str, _args: Array<String>) -> Result<bool, String> {
+fn run_command(cmd: &str, _args: Array) -> Result<bool, String> {
     Err("run_command not yet implemented — use exec_module instead".to_string())
 }
 

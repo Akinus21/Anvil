@@ -82,7 +82,7 @@ source "$ANVIL_HOME/aliases.sh"
                 match std::fs::read_to_string(shell_file) {
                     Ok(content) => {
                         if !content.contains("anvil") {
-                            match std::fs::write(shell_file, content + &export_line) {
+                            match std::fs::write(shell_file, content.to_string() + export_line.as_str()) {
                                 Ok(_) => {
                                     println!("  [FIXED] Added Anvil to {:?}", shell_file);
                                     fixed += 1;
