@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 mod commands;
 mod modules;
+mod plugins;
 mod registry;
 
 use commands::{add, build_command, completions, edit, edit_aliases, list, rm, update, doctor, run, completion, repos, autoupdate, upgrade, help_cmd};
@@ -98,6 +99,90 @@ fn main() {
             doctor::execute(&config_dir, &modules_dir, no_fix)
         }
         Some("help") => help_cmd::execute(&modules_dir, &registry_path, &args.args),
+        Some("plugin") => {
+            let subcommand = args.args.first().map(|s| s.as_str()).unwrap_or("list");
+            match subcommand {
+                "list" => {
+                    crate::plugins::commands::plugin_list();
+                    0
+                }
+                "add" => {
+                    let source = args.args.get(1).ok_or("Missing plugin source").map_err(|e| {
+                        eprintln!("Error: {}", e);
+                        e
+                    })?;
+                    match crate::plugins::commands::plugin_add(source) {
+                        Ok(_) => 0,
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                            1
+                        }
+                    }
+                }
+                "remove" => {
+                    let name = args.args.get(1).ok_or("Missing plugin name").map_err(|e| {
+                        eprintln!("Error: {}", e);
+                        e
+                    })?;
+                    match crate::plugins::commands::plugin_remove(name) {
+                        Ok(_) => 0,
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                            1
+                        }
+                    }
+                }
+                "enable" => {
+                    let name = args.args.get(1).ok_or("Missing plugin name").map_err(|e| {
+                        eprintln!("Error: {}", e);
+                        e
+                    })?;
+                    match crate::plugins::commands::plugin_enable(name) {
+                        Ok(_) => 0,
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                            1
+                        }
+                    }
+                }
+                "disable" => {
+                    let name = args.args.get(1).ok_or("Missing plugin name").map_err(|e| {
+                        eprintln!("Error: {}", e);
+                        e
+                    })?;
+                    match crate::plugins::commands::plugin_disable(name) {
+                        Ok(_) => 0,
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                            1
+                        }
+                    }
+                }
+                "run" => {
+                    let name = args.args.get(1).ok_or("Missing plugin name").map_err(|e| {
+                        eprintln!("Error: {}", e);
+                        e
+                    })?;
+                    match crate::plugins::commands::plugin_run(name) {
+                        Ok(_) => 0,
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                            1
+                        }
+                    }
+                }
+                "search" => {
+                    let query = args.args.get(1).unwrap_or("");
+                    crate::plugins::commands::plugin_search(query);
+                    0
+                }
+                _ => {
+                    eprintln!("Unknown plugin subcommand: {}", subcommand);
+                    eprintln!("Usage: anvil plugin [list|add|remove|enable|disable|run|search]");
+                    1
+                }
+            }
+        }
         Some(module_name) => run::execute(&modules_dir, &registry_path, module_name, args.args),
         None => {
             println!("Anvil - Modular CLI tool runner\n");
@@ -107,7 +192,8 @@ fn main() {
             println!("  list     List installed modules");
             println!("  rm       Remove a module");
             println!("  update   Rebuild the registry");
-            println!("  doctor   Diagnose and auto-fix issues\n");
+            println!("  doctor   Diagnose and auto-fix issues");
+            println!("  plugin   Manage plugins (list, add, remove, enable, disable, run, search)\n");
             println!("Run 'anvil <module> [args]' to execute a module.");
             0
         }
