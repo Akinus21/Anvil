@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{Command, Arg};
 use std::path::PathBuf;
 
 mod commands;
@@ -11,37 +11,113 @@ use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Builds the clap Command with custom help template that includes plugin help.
+fn build_cli() -> Command {
+    // Collect plugin help before building the command
+    let plugin_help_map = PluginManager::get_plugin_help();
+    let mut plugin_help_text = String::new();
+    if !plugin_help_map.is_empty() {
+        plugin_help_text.push_str("\nPLUGIN HELP:\n");
+        for (name, help_text) in &plugin_help_map {
+            plugin_help_text.push_str(&format!("  {}: {}\n", name, help_text));
+        }
+    }
 
+    let help_template = format!(
+        r#"Anvil - Modular CLI tool runner
 
-#[derive(Parser, Debug)]
-#[command(name = "anvil", about = "Modular CLI tool runner", version = VERSION)]
-struct Args {
-    #[arg(short, long, help = "Print debug info")]
-    debug: bool,
+USAGE:
+    anvil [OPTIONS]
+    anvil <plugin-name> [args]    Run a plugin directly
+    anvil --plugin <action>       Plugin management (list, add, remove, search)
+    anvil run <module> [args]     Run a module
 
-    // Flag-style built-in commands
-    #[arg(long, help = "Update the module registry")]
-    update: bool,
-    #[arg(long, help = "Diagnose and fix issues")]
-    doctor: bool,
-    #[arg(long, help = "Build a new command interactively")]
-    build_command: bool,
+OPTIONS:
+    -d, --debug                   Print debug info
+    --update                      Update the module registry
+    --doctor                      Diagnose and fix issues
+    --build-command               Build a new command interactively
+    --plugin <action>             Plugin management (list, add, remove, search)
+    --run-module <name>           Run a module by name
+    --run-args <args>             Arguments passed to the module
+    -h, --help                    Print help
+    -v, --version                 Print version
 
-    // Plugin management via --plugin flag
-    #[arg(long, help = "Plugin management (list, add, remove, search)")]
-    plugin: Option<String>,
+PLUGIN MANAGEMENT:
+    anvil --plugin list           List installed plugins
+    anvil --plugin add <source>   Add a plugin from registry or URL
+    anvil --plugin remove <name>  Remove a plugin by name
+    anvil --plugin search <query> Search for plugins
+{plugin_help_text}
+EXAMPLES:
+    anvil my-plugin arg1 arg2     Run a plugin with arguments
+    anvil run mymodule -- arg1    Run a module with arguments
+    anvil --plugin list           Show all installed plugins
+    anvil --doctor                Diagnose configuration issues
 
-    #[arg(long, help = "Run a module by name")]
-    run_module: Option<String>,
-    #[arg(long, allow_hyphen_values = true)]
-    run_args: Vec<String>,
+For more information, see: anvil --help"#
+    );
 
-    // Direct plugin passthrough: positional args for plugin execution
-    // This allows `anvil <plugin-name> [args]`
-    #[arg(last = true)]
-    plugin_name: Option<String>,
-    #[arg(last = true, allow_hyphen_values = true)]
-    plugin_args: Vec<String>,
+    Command::new("anvil")
+        .version(VERSION)
+        .about("Modular CLI tool runner")
+        .help_template(help_template)
+        .arg(
+            Arg::new("debug")
+                .short('d')
+                .long("debug")
+                .help("Print debug info")
+        )
+        .arg(
+            Arg::new("update")
+                .long("update")
+                .help("Update the module registry")
+        )
+        .arg(
+            Arg::new("doctor")
+                .long("doctor")
+                .help("Diagnose and fix issues")
+        )
+        .arg(
+            Arg::new("build-command")
+                .long("build-command")
+                .help("Build a new command interactively")
+        )
+        .arg(
+            Arg::new("plugin")
+                .long("plugin")
+                .help("Plugin management (list, add, remove, search)")
+                .value_name("action")
+                .num_args(1)
+        )
+        .arg(
+            Arg::new("run-module")
+                .long("run-module")
+                .help("Run a module by name")
+                .value_name("name")
+                .num_args(1)
+        )
+        .arg(
+            Arg::new("run-args")
+                .long("run-args")
+                .help("Arguments passed to the module")
+                .value_name("args")
+                .num_args(..)
+                .allow_hyphen_values(true)
+        )
+        .arg(
+            Arg::new("plugin-name")
+                .help("Plugin name")
+                .last(true)
+                .num_args(0..=1)
+        )
+        .arg(
+            Arg::new("plugin-args")
+                .help("Arguments for the plugin")
+                .last(true)
+                .num_args(..)
+                .allow_hyphen_values(true)
+        )
 }
 
 fn get_config_dir() -> PathBuf {
@@ -69,39 +145,8 @@ fn get_log_path() -> PathBuf {
     get_config_dir().join("anvil.log")
 }
 
-fn print_help() {
-    println!("Anvil - Modular CLI tool runner");
-    println!();
-    println!("Usage:");
-    println!("  anvil <plugin-name> [args]    Run a plugin directly");
-    println!("  anvil --plugin <action>        Plugin management (list, add, remove, search)");
-    println!("  anvil run <module> [args]      Run a module");
-    println!("  anvil --update                 Update the module registry");
-    println!("  anvil --doctor                 Diagnose and fix issues");
-    println!("  anvil --build-command          Build a new command interactively");
-    println!();
-    println!("Plugin management actions:");
-    println!("  anvil --plugin list            List installed plugins");
-    println!("  anvil --plugin add <source>    Add a plugin from registry or URL");
-    println!("  anvil --plugin remove <name>   Remove a plugin by name");
-    println!("  anvil --plugin search <query>  Search for plugins");
-    println!();
-
-    // Display help from registered plugins
-    let plugin_help = PluginManager::get_plugin_help();
-    if !plugin_help.is_empty() {
-        println!("Plugin help:");
-        for (name, help_text) in &plugin_help {
-            println!("  {}: {}", name, help_text);
-        }
-        println!();
-    }
-
-    println!("For more information, run: anvil --help");
-}
-
 fn main() {
-    let args = Args::parse();
+    let matches = build_cli().get_matches();
     let config_dir = get_config_dir();
     let modules_dir = get_modules_dir();
     let registry_path = get_registry_path();
@@ -110,7 +155,8 @@ fn main() {
     // This ensures any .rhai files dropped in the plugins folder are immediately available.
     let plugin_manager = PluginManager::new();
 
-    if args.debug {
+    let debug = matches.get_flag("debug");
+    if debug {
         eprintln!("Config dir: {:?}", config_dir);
         eprintln!("Modules dir: {:?}", modules_dir);
         eprintln!("Registry: {:?}", registry_path);
@@ -118,17 +164,30 @@ fn main() {
         eprintln!("Plugins dir: {:?}", plugin_manager.plugins_dir());
     }
 
+    let update = matches.get_flag("update");
+    let doctor = matches.get_flag("doctor");
+    let build_command = matches.get_flag("build-command");
+    let plugin = matches.get_one::<String>("plugin").cloned();
+    let run_module = matches.get_one::<String>("run-module").cloned();
+    let run_args = matches.get_many::<String>("run-args")
+        .map(|v| v.map(|s| s.to_string()).collect())
+        .unwrap_or_default();
+    let plugin_name = matches.get_one::<String>("plugin-name").cloned();
+    let plugin_args = matches.get_many::<String>("plugin-args")
+        .map(|v| v.map(|s| s.to_string()).collect())
+        .unwrap_or_default();
+
     let exit_code = match () {
         // Debug flag - already handled above
-        _ if args.debug => 0,
+        _ if debug => 0,
 
         // Built-in commands
-        _ if args.update => update::execute(&modules_dir, &registry_path),
-        _ if args.doctor => doctor::execute(&config_dir, &modules_dir, false),
-        _ if args.build_command => build_command::execute(&modules_dir, &registry_path),
+        _ if update => update::execute(&modules_dir, &registry_path),
+        _ if doctor => doctor::execute(&config_dir, &modules_dir, false),
+        _ if build_command => build_command::execute(&modules_dir, &registry_path),
 
         // Plugin management via --plugin flag
-        _ if let Some(action) = &args.plugin => {
+        _ if let Some(action) = &plugin => {
             match action.as_str() {
                 "list" => {
                     for p in plugin_manager.discover_plugins().iter() {
@@ -139,7 +198,7 @@ fn main() {
                 }
                 "add" => {
                     // Add requires a source argument - expect it in plugin_args
-                    let source = match args.plugin_args.first() {
+                    let source = match plugin_args.first() {
                         Some(s) => s,
                         None => {
                             eprintln!("Missing plugin source. Usage: anvil --plugin add <source>");
@@ -154,7 +213,7 @@ fn main() {
                     }
                 }
                 "remove" | "rm" => {
-                    let name = match args.plugin_args.first() {
+                    let name = match plugin_args.first() {
                         Some(n) => n,
                         None => {
                             eprintln!("Missing plugin name. Usage: anvil --plugin remove <name>");
@@ -169,7 +228,7 @@ fn main() {
                     }
                 }
                 "search" => {
-                    let query = args.plugin_args.first().map_or("", |s| s.as_str());
+                    let query = plugin_args.first().map_or("", |s| s.as_str());
                     crate::plugins::commands::plugin_search(query);
                     0
                 }
@@ -183,8 +242,8 @@ fn main() {
 
         // Direct plugin passthrough: anvil <plugin-name> [args]
         // This MUST happen before the run subcommand check
-        _ if let Some(name) = &args.plugin_name => {
-            if let Err(e) = plugin_manager.run_plugin(name, args.plugin_args.clone()) {
+        _ if let Some(name) = &plugin_name => {
+            if let Err(e) = plugin_manager.run_plugin(name, plugin_args.clone()) {
                 eprintln!("Error: {}", e);
                 1
             } else {
@@ -193,13 +252,15 @@ fn main() {
         }
 
         // Run module
-        _ if let Some(name) = &args.run_module => {
-            run::execute(&modules_dir, &registry_path, name, args.run_args.to_vec())
+        _ if let Some(name) = &run_module => {
+            run::execute(&modules_dir, &registry_path, name, run_args)
         }
 
-        // None (no args) - show basic help
+        // None (no args) - show help
         _ => {
-            print_help();
+            // Build CLI to trigger help display via clap
+            build_cli().print_help().unwrap();
+            println!();
             0
         }
     };
