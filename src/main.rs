@@ -139,9 +139,13 @@ fn main() {
                 }
                 "add" => {
                     // Add requires a source argument - expect it in plugin_args
-                    let source = args.plugin_args.first()
-                        .ok_or("Missing plugin source. Usage: anvil --plugin add <source>")
-                        .map_err(|e| e.to_string())?;
+                    let source = match args.plugin_args.first() {
+                        Some(s) => s,
+                        None => {
+                            eprintln!("Missing plugin source. Usage: anvil --plugin add <source>");
+                            std::process::exit(1);
+                        }
+                    };
                     if let Err(e) = crate::plugins::commands::plugin_add(source) {
                         eprintln!("Error: {}", e);
                         1
@@ -150,9 +154,13 @@ fn main() {
                     }
                 }
                 "remove" | "rm" => {
-                    let name = args.plugin_args.first()
-                        .ok_or("Missing plugin name. Usage: anvil --plugin remove <name>")
-                        .map_err(|e| e.to_string())?;
+                    let name = match args.plugin_args.first() {
+                        Some(n) => n,
+                        None => {
+                            eprintln!("Missing plugin name. Usage: anvil --plugin remove <name>");
+                            std::process::exit(1);
+                        }
+                    };
                     if let Err(e) = crate::plugins::commands::plugin_remove(name) {
                         eprintln!("Error: {}", e);
                         1
@@ -161,7 +169,7 @@ fn main() {
                     }
                 }
                 "search" => {
-                    let query = args.plugin_args.first().unwrap_or("");
+                    let query = args.plugin_args.first().map_or("", |s| s.as_str());
                     crate::plugins::commands::plugin_search(query);
                     0
                 }

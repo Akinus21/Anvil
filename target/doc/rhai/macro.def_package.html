@@ -1,0 +1,26 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Macro that makes it easy to define a package (which is basically a shared module) and register functions into it."><title>def_package in rhai - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../static.files/rustdoc-17e0aaed.css"><meta name="rustdoc-vars" data-root-path="../" data-static-root-path="../static.files/" data-current-crate="rhai" data-themes="" data-resource-suffix="" data-rustdoc-version="1.96.1 (31fca3adb 2026-06-26)" data-channel="1.96.1" data-search-js="search-b5634cc7.js" data-stringdex-js="stringdex-2da4960a.js" data-settings-js="settings-170eb4bf.js" ><script src="../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../static.files/main-5013f961.js"></script><noscript><link rel="stylesheet" href="../static.files/noscript-f7c3ffd8.css"></noscript><link rel="alternate icon" type="image/png" href="../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../static.files/favicon-044be391.svg"></head><body class="rustdoc macro"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">def_package</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../rhai/index.html">rhai</a><span class="version">1.25.1</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc"><h2 class="location"><a href="#">def_<wbr>package</a></h2><h3><a href="#">Sections</a></h3><ul class="block top-toc"><li><a href="#example" title="Example">Example</a></li></ul></section><div id="rustdoc-modnav"><h2 class="in-crate"><a href="index.html">In crate rhai</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="index.html">rhai</a></div><h1>Macro <span class="macro">def_<wbr>package</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../src/rhai/packages/mod.rs.html#128-257">Source</a> </span></div><pre class="rust item-decl"><code>macro_rules! def_package {
+    ($($(#[$outer:meta])* $mod:vis $package:ident($lib:ident)
+                $( : $($(#[$base_meta:meta])* $base_pkg:ty),+ )?
+                $block:block
+                $( |&gt; | $engine:ident | $init_engine:block )?
+    )+) =&gt; { ... };
+    ($($(#[$outer:meta])* $root:ident :: $package:ident =&gt; | $lib:ident | $block:block)+) =&gt; { ... };
+    ($root:ident : $package:ident : $comment:expr , $lib:ident , $block:stmt) =&gt; { ... };
+}</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Macro that makes it easy to define a <em>package</em> (which is basically a shared <a href="struct.Module.html" title="struct rhai::Module">module</a>)
+and register functions into it.</p>
+<p>Functions can be added to the package using <a href="struct.Module.html#method.set_native_fn" title="method rhai::Module::set_native_fn"><code>Module::set_native_fn</code></a>.</p>
+<h2 id="example"><a class="doc-anchor" href="#example">§</a>Example</h2>
+<p>Define a package named <code>MyPackage</code> with a single function named <code>my_add</code>:</p>
+
+<div class="example-wrap"><pre class="rust rust-example-rendered"><code><span class="kw">use </span>rhai::{Dynamic, EvalAltResult};
+<span class="kw">use </span>rhai::def_package;
+
+<span class="kw">fn </span>add(x: i64, y: i64) -&gt; <span class="prelude-ty">Result</span>&lt;i64, Box&lt;EvalAltResult&gt;&gt; { <span class="prelude-val">Ok</span>(x + y) }
+
+<span class="macro">def_package!</span> {
+    <span class="doccomment">/// My super-duper package.
+    </span><span class="kw">pub </span>MyPackage(module) {
+        <span class="comment">// Load a native Rust function.
+        </span>module.set_native_fn(<span class="string">"my_add"</span>, add);
+    }
+}</code></pre></div></div></details></section></div></main></body></html>

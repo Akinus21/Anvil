@@ -68,7 +68,7 @@ impl PluginManager {
             .map_err(|e| format!("failed to read plugin script: {}", e))?;
 
         // Compile the script to catch syntax errors early
-        let engine = engine::ScriptEngine::new();
+        let mut engine = engine::ScriptEngine::new();
         engine
             .engine()
             .compile(&source)
@@ -105,13 +105,8 @@ impl PluginManager {
 
         let mut engine = engine::ScriptEngine::new();
 
-        // Register args as a global variable
-        let args_array: Vec<rhai::Dynamic> = args.into_iter().map(rhai::Dynamic::from).collect();
-        engine.engine().set_global_value("args", args_array);
-
         let result = engine
-            .engine()
-            .eval::<Dynamic>(&source)
+            .run_with_args(&source, args)
             .map_err(|e| format!("failed to execute plugin '{}': {}", name, e));
 
         // Collect any help text registered during plugin execution

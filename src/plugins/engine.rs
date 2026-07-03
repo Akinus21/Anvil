@@ -3,24 +3,24 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
-use rhai::{Array, Dynamic, Engine};
+use rhai::{Array, Dynamic, Engine, Scope};
 
 /// Sandbox root directory for plugin file operations.
 static SANDBOX_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Global registry of plugin help texts.
-static PLUGIN_HELP: OnceLock<HashMap<String, String>> = OnceLock::new();
+static PLUGIN_HELP: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
 
 /// Returns the global plugin help registry.
-fn get_plugin_help() -> &'static HashMap<String, String> {
-    PLUGIN_HELP.get_or_init(HashMap::new)
+fn get_plugin_help() -> &'static RwLock<HashMap<String, String>> {
+    PLUGIN_HELP.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Returns all registered plugin help texts.
 pub fn get_all_plugin_help() -> HashMap<String, String> {
-    PLUGIN_HELP.get_or_init(HashMap::new).clone()
+    get_plugin_help().read().unwrap().clone()
 }
 
 /// Initializes the sandbox root directory.
@@ -116,8 +116,8 @@ fn exec_module(module_name: &str, flag: &str) -> Result<bool, String> {
 
 /// API function: registers help text for a plugin (name, help_text)
 fn register_help_for(plugin_name: &str, help_text: &str) {
-    let help_map = PLUGIN_HELP.get_or_init(HashMap::new);
-    help_map.insert(plugin_name.to_string(), help_text.to_string());
+    let help_map = get_plugin_help();
+    help_map.write().unwrap().insert(plugin_name.to_string(), help_text.to_string());
 }
 
 /// Wrapper around the Rhai script engine with Anvil-specific APIs.
@@ -185,8 +185,17 @@ impl ScriptEngine {
     }
 
     /// Returns a reference to the underlying Rhai engine.
-    pub fn engine(&self) -> &Engine {
-        &self.engine
+    pub fn engine(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+
+    /// Runs a script with the given arguments available as `args`.
+    pub fn run_with_args(&mut self, script: &str, args: Vec<String>) -> Result<Dynamic, String> {
+        let mut scope = Scope::new();
+        let args_array: Vec<Dynamic> = args.into_iter().map(Dynamic::from).collect();
+        scope.push("args", args_array);
+        self.engine.eval_with_scope::<Dynamic>(&mut scope, script)
+            .map_err(|e| e.to_string())
     }
 }
 
