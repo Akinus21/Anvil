@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{Plugin, PluginManager};
+use super::Plugin;
 
 /// Returns the path to the plugins directory (`~/.local/share/anvil/plugins/`).
 pub fn plugins_dir() -> PathBuf {

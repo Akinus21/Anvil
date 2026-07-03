@@ -1,7 +1,6 @@
 //! Rhai script engine setup and API registration.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 

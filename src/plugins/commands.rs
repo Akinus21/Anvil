@@ -43,7 +43,7 @@ fn plugin_add_git(url: &str) -> Result<(), String> {
         .unwrap_or("plugin")
         .trim_end_matches(".git");
 
-    let dest = plugin_dir.join(format!("{}.rhai", name));
+    let _dest = plugin_dir.join(format!("{}.rhai", name));
 
     // For now, just clone to temp and extract
     // TODO: Implement actual git clone

@@ -130,7 +130,7 @@ fn install_from_registry(plugin_name: &str, plugins_dir: &Path, repos_file: &Pat
                                         installed = true;
                                     }
                                 }
-                                Err(e) => {
+                                Err(_e) => {
                                     // Try manifest.xml approach (for modules that work as plugins)
                                     let manifest_url = format!(
                                         "https://raw.githubusercontent.com/{}/{}/main/{}/manifest.xml",
