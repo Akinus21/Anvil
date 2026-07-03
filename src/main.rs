@@ -173,7 +173,7 @@ fn main() {
         .map(|v| v.map(|s| s.to_string()).collect())
         .unwrap_or_default();
     let plugin_name = matches.get_one::<String>("plugin-name").cloned();
-    let plugin_args = matches.get_many::<String>("plugin-args")
+    let plugin_args: Vec<_> = matches.get_many::<String>("plugin-args")
         .map(|v| v.map(|s| s.to_string()).collect())
         .unwrap_or_default();
 
