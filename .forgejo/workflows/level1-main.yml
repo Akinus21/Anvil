@@ -930,6 +930,14 @@ jobs:
               bin.install "${BIN}"
             end
 
+            def post_install
+              # Create config directory
+              (etc/"anvil").mkpath
+
+              # Create data directory with plugins subdirectory
+              (var/"share/anvil/plugins").mkpath
+            end
+
             test do
               assert_match version.to_s, shell_output("#{bin}/${BIN} --version")
             end

@@ -32,16 +32,14 @@ impl PluginManager {
         }
     }
 
-    /// Scans `~/.anvil/plugins/` for `.rhai` files and directories containing `plugin.rhai`.
+    /// Scans `~/.local/share/anvil/plugins/` for `.rhai` files and directories containing `plugin.rhai`.
     pub fn discover_plugins(&self) -> Vec<Plugin> {
         discovery::discover_plugins()
     }
 
-    /// Returns the path to the plugins directory (`~/.anvil/plugins/`).
+    /// Returns the path to the plugins directory (`~/.local/share/anvil/plugins/`).
     pub fn plugins_dir(&self) -> PathBuf {
-        dirs::home_dir()
-            .map(|h| h.join(".anvil/plugins"))
-            .unwrap_or_else(|| PathBuf::from(".anvil/plugins"))
+        discovery::plugins_dir()
     }
 
     /// Loads and compiles a plugin script, making it available for execution.

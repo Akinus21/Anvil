@@ -7,6 +7,7 @@ mod plugins;
 mod registry;
 
 use commands::{build_command, list, update, doctor, run, plugin};
+use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -96,16 +97,21 @@ fn main() {
     let modules_dir = get_modules_dir();
     let registry_path = get_registry_path();
 
+    // Initialize PluginManager early to auto-discover plugins before anything else.
+    // This ensures any .rhai files dropped in the plugins folder are immediately available.
+    let plugin_manager = PluginManager::new();
+
     if args.debug {
         eprintln!("Config dir: {:?}", config_dir);
         eprintln!("Modules dir: {:?}", modules_dir);
         eprintln!("Registry: {:?}", registry_path);
         eprintln!("Log file: {:?}", get_log_path());
+        eprintln!("Plugins dir: {:?}", plugin_manager.plugins_dir());
     }
 
     // Helper closure for plugin passthrough
     let plugin_passthrough = |name: &str| {
-        if let Err(e) = crate::plugins::commands::plugin_run(name) {
+        if let Err(e) = plugin_manager.run_plugin(name) {
             eprintln!("Error: {}", e);
             1
         } else {
@@ -120,7 +126,10 @@ fn main() {
         // Flag-style built-in commands
         _ if args.list => list::execute(&modules_dir),
         _ if args.plugins => {
-            crate::plugins::commands::plugin_list();
+            for p in plugin_manager.discover_plugins().iter() {
+                let status = if p.enabled { "enabled" } else { "disabled" };
+                println!("  - {} [{}] ({})", p.name, status, p.path.display());
+            }
             0
         }
         _ if let Some(source) = &args.add_plugin => {

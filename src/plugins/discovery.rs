@@ -1,15 +1,28 @@
-//! Plugin discovery — scans `~/.anvil/plugins/` for valid Rhai plugins.
+//! Plugin discovery — scans `~/.local/share/anvil/plugins/` for valid Rhai plugins.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{Plugin, PluginManager};
 
-/// Scans `~/.anvil/plugins/` and returns all discovered plugins.
+/// Returns the path to the plugins directory (`~/.local/share/anvil/plugins/`).
+pub fn plugins_dir() -> PathBuf {
+    dirs::home_dir()
+        .map(|h| h.join(".local/share/anvil/plugins"))
+        .unwrap_or_else(|| PathBuf::from(".local/share/anvil/plugins"))
+}
+
+/// Scans `~/.local/share/anvil/plugins/` and returns all discovered plugins.
 pub fn discover_plugins() -> Vec<Plugin> {
-    let plugins_dir = dirs::home_dir()
-        .map(|h| h.join(".anvil/plugins"))
-        .unwrap_or_else(|| PathBuf::from(".anvil/plugins"));
+    let plugins_dir = plugins_dir();
+
+    // Auto-create the plugins directory if it doesn't exist
+    if !plugins_dir.exists() {
+        if let Err(e) = fs::create_dir_all(&plugins_dir) {
+            eprintln!("Warning: could not create plugins directory: {}", e);
+            return Vec::new();
+        }
+    }
 
     if !plugins_dir.is_dir() {
         return Vec::new();
