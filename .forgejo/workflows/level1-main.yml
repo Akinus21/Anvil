@@ -936,6 +936,9 @@ jobs:
 
               # Create data directory with plugins subdirectory
               (var/"share/anvil/plugins").mkpath
+
+              # Create symlink for quick access: anv
+              bin.install_symlink "${BIN}" => "anv"
             end
 
             test do
