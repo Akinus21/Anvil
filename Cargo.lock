@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "anvil"
-version = "0.0.37"
+version = "0.0.45"
 dependencies = [
  "clap",
  "crossterm",

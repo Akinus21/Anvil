@@ -11,14 +11,7 @@ use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(clap::Subcommand, Debug)]
-enum RunSubcommand {
-    Module {
-        name: String,
-        #[arg(allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-}
+
 
 #[derive(Parser, Debug)]
 #[command(name = "anvil", about = "Modular CLI tool runner", version = VERSION)]
@@ -42,13 +35,13 @@ struct Args {
     #[arg(long, help = "Build a new command interactively")]
     build_command: bool,
 
-    // Plugin subcommand
     #[command(subcommand)]
     plugin: Option<PluginSubcommand>,
 
-    // run subcommand for module execution
-    #[command(subcommand)]
-    run: Option<RunSubcommand>,
+    #[arg(long, help = "Run a module by name")]
+    run_module: Option<String>,
+    #[arg(long, allow_hyphen_values = true)]
+    run_args: Vec<String>,
 
     // Plugin passthrough: positional args for plugin execution
     #[arg(last = true)]
@@ -162,9 +155,9 @@ fn main() {
             plugin_passthrough(name)
         }
 
-        // Run subcommand for module execution
-        _ if let Some(RunSubcommand::Module { name, args }) = &args.run => {
-            run::execute(&modules_dir, &registry_path, name, args.to_vec())
+        // Run module
+        _ if let Some(name) = &args.run_module => {
+            run::execute(&modules_dir, &registry_path, name, args.run_args.to_vec())
         }
 
         // None (no args) - show basic help

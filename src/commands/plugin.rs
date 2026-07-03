@@ -81,14 +81,13 @@ fn plugin_add(args: &[String], plugins_dir: &Path, repos_file: &Path) -> i32 {
 fn install_from_registry(plugin_name: &str, plugins_dir: &Path, repos_file: &Path) -> i32 {
     let config = load_repos_config(repos_file);
 
-    // Build list of repos to search
-    let repos_to_search: Vec<(String, String)> = if config.repos.is_empty() {
+    let repos_to_search: Vec<(String, String)> = if config.is_empty() {
         vec![(
             DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
             DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
         )]
     } else {
-        config.repos.iter().map(|r| (r.user.clone(), r.repo.clone())).collect()
+        config.iter().map(|r| (r.user.clone(), r.repo.clone())).collect()
     };
 
     let plugin_name_lower = plugin_name.to_lowercase();
@@ -185,7 +184,7 @@ fn install_from_custom_repo(source: &str, plugins_dir: &Path) -> i32 {
     // Handle user/repo:plugin-name or user/repo/plugin-name
     let parts: Vec<&str> = source.split(':').collect();
     let (user_repo, plugin_name) = if parts.len() == 2 {
-        (parts[0], parts[1])
+        (parts[0].to_string(), parts[1])
     } else {
         let parts: Vec<&str> = source.split('/').collect();
         if parts.len() >= 2 {
@@ -353,7 +352,7 @@ fn plugin_list(plugins_dir: &Path) -> i32 {
                 println!("  No plugins found.");
             } else {
                 for entry in plugins {
-                    let name = entry.file_name().to_string_lossy();
+                    let name = entry.file_name().to_string_lossy().into_owned();
                     let name = name.trim_end_matches(".rhai").trim_end_matches(".rh");
                     println!("  {}", name);
                 }
@@ -377,13 +376,13 @@ fn plugin_search(repos_file: &Path, args: &[String]) -> i32 {
     let query = args.join(" ").to_lowercase();
     let config = load_repos_config(repos_file);
 
-    let repos_to_search: Vec<(String, String)> = if config.repos.is_empty() {
+    let repos_to_search: Vec<(String, String)> = if config.is_empty() {
         vec![(
             DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
             DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
         )]
     } else {
-        config.repos.iter().map(|r| (r.user.clone(), r.repo.clone())).collect()
+        config.iter().map(|r| (r.user.clone(), r.repo.clone())).collect()
     };
 
     println!("Searching for: {}\n", query);
@@ -436,24 +435,24 @@ fn plugin_search(repos_file: &Path, args: &[String]) -> i32 {
     0
 }
 
-fn load_repos_config(repos_file: &Path) -> RepoConfig {
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct Repo {
+    pub user: String,
+    pub repo: String,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+fn load_repos_config(repos_file: &Path) -> Vec<Repo> {
     #[derive(serde::Serialize, serde::Deserialize)]
     struct RepoConfig {
         repos: Vec<Repo>,
     }
 
-    #[derive(serde::Serialize, serde::Deserialize, Clone)]
-    struct Repo {
-        user: String,
-        repo: String,
-        #[serde(default)]
-        is_default: bool,
-    }
-
     if let Ok(content) = fs::read_to_string(repos_file) {
-        if let Ok(config) = serde_json::from_str(&content) {
-            return config;
+        if let Ok(config) = serde_json::from_str::<RepoConfig>(&content) {
+            return config.repos;
         }
     }
-    RepoConfig { repos: Vec::new() }
+    Vec::new()
 }
