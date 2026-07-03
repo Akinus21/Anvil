@@ -18,8 +18,15 @@ class Anvil < Formula
   end
 
   def post_install
-    # Create symlink for quick access
-    bin.install_symlink "anvil" => "anv"
+    # Create config directory
+    (etc/"anvil").mkpath
+
+    # Create data directory with plugins subdirectory
+    (var/"share/anvil/plugins").mkpath
+
+    # Create symlink in ~/.local/bin for quick access
+    ( HOMEBREW_PREFIX/"local/bin" ).mkpath
+    ln_sf bin/"anvil", HOMEBREW_PREFIX/"local/bin/anv"
   end
 
   test do
