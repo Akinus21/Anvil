@@ -6,7 +6,7 @@ mod modules;
 mod plugins;
 mod registry;
 
-use commands::{build_command, edit, edit_aliases, list, update, doctor, run};
+use commands::{build_command, list, update, doctor, run, plugin};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -38,12 +38,12 @@ struct Args {
     update: bool,
     #[arg(long, help = "Diagnose and fix issues")]
     doctor: bool,
-    #[arg(long, help = "Edit module aliases")]
-    edit_aliases: bool,
-    #[arg(long, help = "Edit a module manifest")]
-    edit: Option<String>,
     #[arg(long, help = "Build a new command interactively")]
     build_command: bool,
+
+    // Plugin subcommand
+    #[command(subcommand)]
+    plugin: Option<PluginSubcommand>,
 
     // run subcommand for module execution
     #[command(subcommand)]
@@ -54,6 +54,15 @@ struct Args {
     plugin_name: Option<String>,
     #[arg(last = true)]
     plugin_args: Vec<String>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum PluginSubcommand {
+    /// Add a plugin from a registry or URL
+    Add {
+        #[arg(help = "Plugin source (e.g., registry:plugin-name or https://example.com/plugin.rhai)")]
+        source: String,
+    },
 }
 
 fn get_config_dir() -> PathBuf {
@@ -132,9 +141,12 @@ fn main() {
         }
         _ if args.update => update::execute(&modules_dir, &registry_path),
         _ if args.doctor => doctor::execute(&config_dir, &modules_dir, false),
-        _ if args.edit_aliases => edit_aliases::execute(&config_dir),
-        _ if let Some(name) = &args.edit => edit::execute(&modules_dir, &registry_path, Some(name.clone())),
         _ if args.build_command => build_command::execute(&modules_dir, &registry_path),
+
+        // Plugin subcommand
+        _ if let Some(PluginSubcommand::Add { source }) = &args.plugin => {
+            plugin::execute(&config_dir, vec!["add".to_string(), source.clone()])
+        }
 
         // Plugin passthrough (must check before run subcommand)
         _ if let Some(name) = &args.plugin_name => {

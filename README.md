@@ -123,13 +123,14 @@ Run with `anvil sys upgrade`.
 |---------|-------------|
 | `anvil build-command` | Create a new command module interactively |
 | `anvil add <file>` | Add a script as a new module |
-| `anvil edit [name]` | Edit a module's manifest |
-| `anvil edit-aliases` | Edit shell aliases interactively |
 | `anvil list` | List all installed modules |
 | `anvil rm <name>` | Remove a module |
 | `anvil update` | Rebuild the module registry |
 | `anvil doctor` | Diagnose and fix configuration issues |
 | `anvil completion <shell>` | Generate shell completions (bash/zsh/fish) |
+| `anvil plugin add <source>` | Install a plugin from registry or URL |
+| `anvil plugin list` | List installed plugins |
+| `anvil plugin search <term>` | Search available plugins |
 | `anvil add-repo <user/repo>` | Add a GitHub repo to track modules from |
 | `anvil list-repos` | List configured repos |
 | `anvil search-mods <term>` | Search for modules in repos |
