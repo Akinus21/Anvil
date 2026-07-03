@@ -135,9 +135,9 @@ pub fn plugin_disable(name: &str) -> Result<(), String> {
     Err("enable/disable not yet implemented".to_string())
 }
 
-pub fn plugin_run(name: &str) -> Result<(), String> {
+pub fn plugin_run(name: &str, args: Vec<String>) -> Result<(), String> {
     let manager = PluginManager::new();
-    manager.run_plugin(name)?;
+    manager.run_plugin(name, args)?;
     Ok(())
 }
 

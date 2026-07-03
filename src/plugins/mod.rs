@@ -78,7 +78,8 @@ impl PluginManager {
     }
 
     /// Executes a loaded plugin and returns its result as a `Dynamic` value.
-    pub fn run_plugin(&self, name: &str) -> Result<Dynamic, String> {
+    /// Args are passed to the plugin script as the `args` global variable.
+    pub fn run_plugin(&self, name: &str, args: Vec<String>) -> Result<Dynamic, String> {
         // Find plugin by name
         let plugin = self
             .plugins
@@ -102,11 +103,26 @@ impl PluginManager {
         let source = fs::read_to_string(&script_path)
             .map_err(|e| format!("failed to read plugin script: {}", e))?;
 
-        let engine = engine::ScriptEngine::new();
-        engine
+        let mut engine = engine::ScriptEngine::new();
+
+        // Register args as a global variable
+        let args_array: Vec<rhai::Dynamic> = args.into_iter().map(rhai::Dynamic::from).collect();
+        engine.engine().set_global_value("args", args_array);
+
+        let result = engine
             .engine()
             .eval::<Dynamic>(&source)
-            .map_err(|e| format!("failed to execute plugin '{}': {}", name, e))
+            .map_err(|e| format!("failed to execute plugin '{}': {}", name, e));
+
+        // Collect any help text registered during plugin execution
+        let _plugin_help = engine::get_all_plugin_help();
+
+        result
+    }
+
+    /// Returns all registered plugin help texts.
+    pub fn get_plugin_help() -> std::collections::HashMap<String, String> {
+        engine::get_all_plugin_help()
     }
 }
 

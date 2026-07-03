@@ -1,5 +1,6 @@
 //! Rhai script engine setup and API registration.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -8,6 +9,19 @@ use rhai::{Array, Dynamic, Engine};
 
 /// Sandbox root directory for plugin file operations.
 static SANDBOX_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Global registry of plugin help texts.
+static PLUGIN_HELP: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+/// Returns the global plugin help registry.
+fn get_plugin_help() -> &'static HashMap<String, String> {
+    PLUGIN_HELP.get_or_init(HashMap::new)
+}
+
+/// Returns all registered plugin help texts.
+pub fn get_all_plugin_help() -> HashMap<String, String> {
+    PLUGIN_HELP.get_or_init(HashMap::new).clone()
+}
 
 /// Initializes the sandbox root directory.
 fn get_sandbox_root() -> &'static PathBuf {
@@ -100,6 +114,12 @@ fn exec_module(module_name: &str, flag: &str) -> Result<bool, String> {
     Err(format!("exec_module('{}', '{}') not yet implemented", module_name, flag))
 }
 
+/// API function: registers help text for a plugin (name, help_text)
+fn register_help_for(plugin_name: &str, help_text: &str) {
+    let help_map = PLUGIN_HELP.get_or_init(HashMap::new);
+    help_map.insert(plugin_name.to_string(), help_text.to_string());
+}
+
 /// Wrapper around the Rhai script engine with Anvil-specific APIs.
 pub struct ScriptEngine {
     engine: Engine,
@@ -158,6 +178,10 @@ impl ScriptEngine {
         // exec_module(module_name, flag) — runs another plugin by name
         self.engine
             .register_fn("exec_module", exec_module);
+
+        // register_help(name, help_text) — registers help text for a plugin
+        self.engine
+            .register_fn("register_help", register_help_for);
     }
 
     /// Returns a reference to the underlying Rhai engine.

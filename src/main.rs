@@ -6,7 +6,7 @@ mod modules;
 mod plugins;
 mod registry;
 
-use commands::{build_command, list, update, doctor, run, plugin};
+use commands::{build_command, doctor, update, run, list};
 use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -20,14 +20,6 @@ struct Args {
     debug: bool,
 
     // Flag-style built-in commands
-    #[arg(long, help = "List installed modules")]
-    list: bool,
-    #[arg(long, help = "List installed plugins")]
-    plugins: bool,
-    #[arg(long, help = "Add a plugin from source")]
-    add_plugin: Option<String>,
-    #[arg(long, help = "Remove a plugin by name")]
-    rm_plugin: Option<String>,
     #[arg(long, help = "Update the module registry")]
     update: bool,
     #[arg(long, help = "Diagnose and fix issues")]
@@ -35,28 +27,21 @@ struct Args {
     #[arg(long, help = "Build a new command interactively")]
     build_command: bool,
 
-    #[command(subcommand)]
-    plugin: Option<PluginSubcommand>,
+    // Plugin management via --plugin flag
+    #[arg(long, help = "Plugin management (list, add, remove, search)")]
+    plugin: Option<String>,
 
     #[arg(long, help = "Run a module by name")]
     run_module: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
     run_args: Vec<String>,
 
-    // Plugin passthrough: positional args for plugin execution
+    // Direct plugin passthrough: positional args for plugin execution
+    // This allows `anvil <plugin-name> [args]`
     #[arg(last = true)]
     plugin_name: Option<String>,
-    #[arg(last = true)]
+    #[arg(last = true, allow_hyphen_values = true)]
     plugin_args: Vec<String>,
-}
-
-#[derive(clap::Subcommand, Debug)]
-enum PluginSubcommand {
-    /// Add a plugin from a registry or URL
-    Add {
-        #[arg(help = "Plugin source (e.g., registry:plugin-name or https://example.com/plugin.rhai)")]
-        source: String,
-    },
 }
 
 fn get_config_dir() -> PathBuf {
@@ -84,6 +69,37 @@ fn get_log_path() -> PathBuf {
     get_config_dir().join("anvil.log")
 }
 
+fn print_help() {
+    println!("Anvil - Modular CLI tool runner");
+    println!();
+    println!("Usage:");
+    println!("  anvil <plugin-name> [args]    Run a plugin directly");
+    println!("  anvil --plugin <action>        Plugin management (list, add, remove, search)");
+    println!("  anvil run <module> [args]      Run a module");
+    println!("  anvil --update                 Update the module registry");
+    println!("  anvil --doctor                 Diagnose and fix issues");
+    println!("  anvil --build-command          Build a new command interactively");
+    println!();
+    println!("Plugin management actions:");
+    println!("  anvil --plugin list            List installed plugins");
+    println!("  anvil --plugin add <source>    Add a plugin from registry or URL");
+    println!("  anvil --plugin remove <name>   Remove a plugin by name");
+    println!("  anvil --plugin search <query>  Search for plugins");
+    println!();
+
+    // Display help from registered plugins
+    let plugin_help = PluginManager::get_plugin_help();
+    if !plugin_help.is_empty() {
+        println!("Plugin help:");
+        for (name, help_text) in &plugin_help {
+            println!("  {}: {}", name, help_text);
+        }
+        println!();
+    }
+
+    println!("For more information, run: anvil --help");
+}
+
 fn main() {
     let args = Args::parse();
     let config_dir = get_config_dir();
@@ -102,57 +118,70 @@ fn main() {
         eprintln!("Plugins dir: {:?}", plugin_manager.plugins_dir());
     }
 
-    // Helper closure for plugin passthrough
-    let plugin_passthrough = |name: &str| {
-        if let Err(e) = plugin_manager.run_plugin(name) {
-            eprintln!("Error: {}", e);
-            1
-        } else {
-            0
-        }
-    };
-
     let exit_code = match () {
         // Debug flag - already handled above
         _ if args.debug => 0,
 
-        // Flag-style built-in commands
-        _ if args.list => list::execute(&modules_dir),
-        _ if args.plugins => {
-            for p in plugin_manager.discover_plugins().iter() {
-                let status = if p.enabled { "enabled" } else { "disabled" };
-                println!("  - {} [{}] ({})", p.name, status, p.path.display());
-            }
-            0
-        }
-        _ if let Some(source) = &args.add_plugin => {
-            if let Err(e) = crate::plugins::commands::plugin_add(source) {
-                eprintln!("Error: {}", e);
-                1
-            } else {
-                0
-            }
-        }
-        _ if let Some(name) = &args.rm_plugin => {
-            if let Err(e) = crate::plugins::commands::plugin_remove(name) {
-                eprintln!("Error: {}", e);
-                1
-            } else {
-                0
-            }
-        }
+        // Built-in commands
         _ if args.update => update::execute(&modules_dir, &registry_path),
         _ if args.doctor => doctor::execute(&config_dir, &modules_dir, false),
         _ if args.build_command => build_command::execute(&modules_dir, &registry_path),
 
-        // Plugin subcommand
-        _ if let Some(PluginSubcommand::Add { source }) = &args.plugin => {
-            plugin::execute(&config_dir, vec!["add".to_string(), source.clone()])
+        // Plugin management via --plugin flag
+        _ if let Some(action) = &args.plugin => {
+            match action.as_str() {
+                "list" => {
+                    for p in plugin_manager.discover_plugins().iter() {
+                        let status = if p.enabled { "enabled" } else { "disabled" };
+                        println!("  - {} [{}] ({})", p.name, status, p.path.display());
+                    }
+                    0
+                }
+                "add" => {
+                    // Add requires a source argument - expect it in plugin_args
+                    let source = args.plugin_args.first()
+                        .ok_or("Missing plugin source. Usage: anvil --plugin add <source>")
+                        .map_err(|e| e.to_string())?;
+                    if let Err(e) = crate::plugins::commands::plugin_add(source) {
+                        eprintln!("Error: {}", e);
+                        1
+                    } else {
+                        0
+                    }
+                }
+                "remove" | "rm" => {
+                    let name = args.plugin_args.first()
+                        .ok_or("Missing plugin name. Usage: anvil --plugin remove <name>")
+                        .map_err(|e| e.to_string())?;
+                    if let Err(e) = crate::plugins::commands::plugin_remove(name) {
+                        eprintln!("Error: {}", e);
+                        1
+                    } else {
+                        0
+                    }
+                }
+                "search" => {
+                    let query = args.plugin_args.first().unwrap_or("");
+                    crate::plugins::commands::plugin_search(query);
+                    0
+                }
+                _ => {
+                    eprintln!("Unknown plugin action: {}", action);
+                    eprintln!("Valid actions: list, add, remove, search");
+                    1
+                }
+            }
         }
 
-        // Plugin passthrough (must check before run subcommand)
+        // Direct plugin passthrough: anvil <plugin-name> [args]
+        // This MUST happen before the run subcommand check
         _ if let Some(name) = &args.plugin_name => {
-            plugin_passthrough(name)
+            if let Err(e) = plugin_manager.run_plugin(name, args.plugin_args.clone()) {
+                eprintln!("Error: {}", e);
+                1
+            } else {
+                0
+            }
         }
 
         // Run module
@@ -162,7 +191,7 @@ fn main() {
 
         // None (no args) - show basic help
         _ => {
-            println!("Anvil - Modular CLI tool runner");
+            print_help();
             0
         }
     };

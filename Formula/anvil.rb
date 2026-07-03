@@ -17,6 +17,11 @@ class Anvil < Formula
     bin.install "anvil"
   end
 
+  def post_install
+    # Create symlink for quick access
+    bin.install_symlink "anvil" => "anv"
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/anvil --version")
   end
