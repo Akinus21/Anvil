@@ -6,7 +6,7 @@ mod modules;
 mod plugins;
 mod registry;
 
-use commands::{build_command, doctor, update, run, list};
+use commands::{build_command, doctor, update, run};
 use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

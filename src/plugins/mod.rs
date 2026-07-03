@@ -5,7 +5,7 @@ pub mod discovery;
 pub mod engine;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rhai::Dynamic;
 
