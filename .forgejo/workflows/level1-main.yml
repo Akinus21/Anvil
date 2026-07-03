@@ -866,8 +866,6 @@ jobs:
       vars.BREW_TAP_ENABLED == 'true'
     runs-on: ${{ vars.RUNNER_LABEL || 'rust-ci' }}
     container: ${{ vars.CONTAINER_IMAGE || '' }}
-    outputs:
-      rendered: ${{ steps.render.outputs.rendered }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -881,13 +879,7 @@ jobs:
           git fetch origin main
           git rebase origin/main
 
-      - name: Fetch release asset for sha256
-        run: |
-          set -euo pipefail
-          curl -sL "${{ needs.release.outputs.asset_url }}" -o /tmp/release_asset
-          echo "release_asset_sha=$(sha256sum /tmp/release_asset | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-
-      - name: Render formula (skip if custom formula exists)
+      - name: Render formula
         id: render
         env:
           ASSET_URL:         ${{ needs.release.outputs.asset_url }}
@@ -897,29 +889,56 @@ jobs:
           ARM_SHA:           ${{ needs.bottles.outputs.arm64_linux_sha }}
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          SRC_SHA:           ${{ steps.render.outputs.release_asset_sha }}
         run: |
           set -euo pipefail
+          curl -sL "$ASSET_URL" -o /tmp/release_asset
+          SRC_SHA=$(sha256sum /tmp/release_asset | awk '{print $1}')
+
           REPO_NAME=$(echo "$GITHUB_REPOSITORY" | cut -d/ -f2)
           BIN="$BIN_NAME"
-          FORMULA_FILE="Formula/${REPO_NAME}.rb"
+          CLASS_NAME=$(python3 -c "
+          name = '$BIN'
+          print(''.join(p.capitalize() for p in name.replace('-','_').split('_')))
+          ")
+          DESC=$(python3 -c "
+          try:
+              d = json.load(open('package.json'))
+              print(d.get('description', 'Command-line utility'))
+          except Exception:
+              print('Command-line utility')
+          ")
 
-          if [ -f "$FORMULA_FILE" ]; then
-            echo "Custom formula found at $FORMULA_FILE — preserving it"
-            echo "rendered=false" >> "$GITHUB_OUTPUT"
-            cat "$FORMULA_FILE"
-          else
-            echo "No existing formula — rendering $FORMULA_FILE"
-            mkdir -p Formula
+          mkdir -p Formula
 
-            # Write Python script via base64 — completely avoids YAML/shell quoting issues.
-            python3 -c "import base64; open('/tmp/formula_render.py','wb').write(base64.b64decode('aW1wb3J0IG9zLCBqc29uCgpkaXI9b3MuZ2V0ZW52KCJHSVRIVUJfUkVQT1NJVE9SWSIsIiIpCnJlcG9fbmFtZT1kaXIuc3BsaXQoIi8iKVstMV0KYmluX25hbWU9b3MuZ2V0ZW52KCJCSU4iLCIiKQp2ZXJzaW9uPW9zLmdldGVudigiVkVSU0lPTiIsIiIpCnNyY19zaGE9b3MuZ2V0ZW52KCJTUkNfU0hBIiwiIikKYXNzZXRfdXJsPW9zLmdldGVudigiQVNTRVRfVVJMIiwiIikKc2VydmVyX3VybD1vcy5nZXRlbnYoIkdJVEhVQl9TRVJWRVJfVVJMIiwiIikKZ2l0aHViX3JlcG89b3MuZ2V0ZW52KCJHSVRIVUJfUkVQT1NJVE9SWSIsIiIpCng4Nl9zaGE9b3MuZ2V0ZW52KCJYODZfU0hBIiwiIikKYXJtX3NoYT1vcy5nZXRlbnYoIkFSTV9TSEEiLCIiKQoKY2xhc3NfbmFtZT0iIi5qb2luKFtwLmNhcGl0YWxpemUoKSBmb3IgcCBpbiBiaW5fbmFtZS5yZXBsYWNlKCItIiwiXyIpLnNwbGl0KCJfIildKQoKZGVzYz0iQ29tbWFuZC1saW5lIHV0aWxpdHkiCnRyeToKICB3aXRoIG9wZW4oInBhY2thZ2UuanNvbiIpIGFzIGY6CiAgICBkPWpzb24ubG9hZChmKQogICAgZGVzYz1kLmdldCgiZGVzY3JpcHRpb24iLGRlc2MpCmV4Y2VwdDoKICBwYXNzCgpsaW5lcz1bCiAgImNsYXNzICIrY2xhc3NfbmFtZSsiIDwgRm9ybXVsYSIsCiAgIiAgZGVzYyBcIiIrZGVzYysiXCIiLAogICIgIGhvbWVwYWdlIFwiIitzZXJ2ZXJfdXJsKyIvIitnaXRodWJfcmVwbysiXCIiLAogICIgIHVybCBcIiIrYXNzZXRfdXJsKyJcIiIsCiAgIiAgdmVyc2lvbiBcIiIrdmVyc2lvbisiXCIiLAogICIgIHNoYTI1NiBcIiIrc3JjX3NoYSsiXCIiLAogICIgIGxpY2Vuc2UgXCJNSVRcIiIsCiAgIiIsCiAgIiAgYm90dGxlIGRvIiwKICAiICAgIHJlYnVpbGQgMSIsCiAgIiAgICByb290X3VybCBcIiIrc2VydmVyX3VybCsiLyIrZ2l0aHViX3JlcG8rIi9yZWxlYXNlcy9kb3dubG9hZC92Iit2ZXJzaW9uKyJcIiIsCiAgIiAgICBzaGEyNTYgY2VsbGFyOiA6YW55X3NraXBfcmVsb2NhdGlvbiwgeDg2XzY0X2xpbnV4OiBcIiIreDg2X3NoYSsiXCIiLAogICIgICAgc2hhMjU2IGNlbGxhcjogOmFueV9za2lwX3JlbG9jYXRpb24sIGFybTY0X2xpbnV4OiAgXCIiK2FybV9zaGErIlwiIiwKICAiICBlbmQiLAogICIiLAogICIgIGRlZiBpbnN0YWxsIiwKICAiICAgIGJpbi5pbnN0YWxsIFwiIitiaW5fbmFtZSsiXCIiLAogICIgIGVuZCIsCiAgIiIsCiAgIiAgdGVzdCBkbyIsCiAgIiAgICBhc3NlcnRfbWF0Y2ggdmVyc2lvbi50b19zLCBzaGVsbF9vdXRwdXQoXCJcXCN7YmlufTogLS12ZXJzaW9uXCIpIiwKICAiICBlbmQiLAogICJlbmQiLApdCgpmb3JtdWxhPSJcbiIuam9pbihsaW5lcykrIlxuIgpvcGVuKCJGb3JtdWxhLyIrcmVwb19uYW1lKyIucmIiLCJ3Iikud3JpdGUoZm9ybXVsYSkKcHJpbnQoZm9ybXVsYSk='))"
-            python3 /tmp/formula_render.py
-            echo "rendered=true" >> "$GITHUB_OUTPUT"
-          fi
+          cat > "Formula/${REPO_NAME}.rb" << FORMULA
+          class ${CLASS_NAME} < Formula
+            desc "${DESC}"
+            homepage "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            url "$ASSET_URL"
+            version "$VERSION"
+            sha256 "$SRC_SHA"
+            license "MIT"
+
+            bottle do
+              rebuild 1
+              root_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+              sha256 cellar: :any_skip_relocation, x86_64_linux: "$X86_SHA"
+              sha256 cellar: :any_skip_relocation, arm64_linux:  "$ARM_SHA"
+            end
+
+            def install
+              bin.install "${BIN}"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/${BIN} --version")
+            end
+          end
+          FORMULA
+
+          cat "Formula/${REPO_NAME}.rb"
 
       - name: Commit in-repo formula
-        if: steps.render.outputs.rendered == 'true'
         env:
           VERSION:    ${{ needs.release.outputs.version }}
           BOT_NAME:   ${{ vars.BOT_NAME || 'devops-bot' }}
