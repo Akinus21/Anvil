@@ -1,4 +1,4 @@
-use clap::{Command, Arg};
+use clap::{Command, Arg, ArgAction};
 use std::path::PathBuf;
 
 mod commands;
@@ -6,7 +6,7 @@ mod modules;
 mod plugins;
 mod registry;
 
-use commands::{build_command, doctor, update, run};
+use commands::{build_command, doctor, update, run, repos};
 use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -29,7 +29,8 @@ fn build_cli() -> Command {
 USAGE:
     anvil [OPTIONS]
     anvil <plugin-name> [args]    Run a plugin directly
-    anvil --plugin <action>       Plugin management (list, add, remove, search)
+    anvil plugin <action>          Plugin management (list, add, remove, search)
+    anvil add-repo <user/repo>    Add a community repo
     anvil run <module> [args]     Run a module
 
 OPTIONS:
@@ -37,22 +38,27 @@ OPTIONS:
     --update                      Update the module registry
     --doctor                      Diagnose and fix issues
     --build-command               Build a new command interactively
-    --plugin <action>             Plugin management (list, add, remove, search)
-    --run-module <name>           Run a module by name
-    --run-args <args>             Arguments passed to the module
     -h, --help                    Print help
     -v, --version                 Print version
 
-PLUGIN MANAGEMENT:
-    anvil --plugin list           List installed plugins
-    anvil --plugin add <source>   Add a plugin from registry or URL
-    anvil --plugin remove <name>  Remove a plugin by name
-    anvil --plugin search <query> Search for plugins
+PLUGIN COMMANDS:
+    anvil plugin list              List installed plugins
+    anvil plugin add <source>      Add a plugin from registry or URL
+    anvil plugin remove <name>     Remove a plugin by name
+    anvil plugin search <query>    Search for plugins
+
+REPO COMMANDS:
+    anvil add-repo <user/repo>     Add a community repo
+    anvil list-repos               List configured repos
+    anvil search-mods <term>       Search modules in repos
+    anvil install-mods <mod>      Install module(s) from repos
 {plugin_help_text}
 EXAMPLES:
     anvil my-plugin arg1 arg2     Run a plugin with arguments
+    anvil procfind python         Run procfind plugin with arg "python"
     anvil run mymodule -- arg1    Run a module with arguments
-    anvil --plugin list           Show all installed plugins
+    anvil plugin list              Show all installed plugins
+    anvil add-repo user/repo      Add a plugin repository
     anvil --doctor                Diagnose configuration issues
 
 For more information, see: anvil --help"#
@@ -66,55 +72,56 @@ For more information, see: anvil --help"#
             Arg::new("debug")
                 .short('d')
                 .long("debug")
+                .action(ArgAction::SetTrue)
                 .help("Print debug info")
         )
         .arg(
             Arg::new("update")
                 .long("update")
+                .action(ArgAction::SetTrue)
                 .help("Update the module registry")
         )
         .arg(
             Arg::new("doctor")
                 .long("doctor")
+                .action(ArgAction::SetTrue)
                 .help("Diagnose and fix issues")
         )
         .arg(
             Arg::new("build-command")
                 .long("build-command")
+                .action(ArgAction::SetTrue)
                 .help("Build a new command interactively")
         )
+        // Positional arg for subcommands OR plugin passthrough
+        // When plugin flag is set: this is plugin-action (list, add, remove, search)
+        // When add-repo flag is set: this is repo-source (user/repo)
+        // Otherwise: this is plugin-name to run directly
         .arg(
-            Arg::new("plugin")
-                .long("plugin")
-                .help("Plugin management (list, add, remove, search)")
-                .value_name("action")
-                .num_args(1)
+            Arg::new("positional")
+                .help("Plugin action, repo source, or plugin name")
+                .required(false)
         )
+        // Additional args for plugin actions or plugin passthrough
+        .arg(
+            Arg::new("positional-args")
+                .help("Additional arguments")
+                .num_args(..)
+                .allow_hyphen_values(true)
+        )
+        // For run module: anvil run <module> [args]
         .arg(
             Arg::new("run-module")
-                .long("run-module")
                 .help("Run a module by name")
+                .long("run-module")
                 .value_name("name")
                 .num_args(1)
         )
         .arg(
             Arg::new("run-args")
-                .long("run-args")
                 .help("Arguments passed to the module")
+                .long("run-args")
                 .value_name("args")
-                .num_args(..)
-                .allow_hyphen_values(true)
-        )
-        .arg(
-            Arg::new("plugin-name")
-                .help("Plugin name")
-                .last(true)
-                .num_args(0..=1)
-        )
-        .arg(
-            Arg::new("plugin-args")
-                .help("Arguments for the plugin")
-                .last(true)
                 .num_args(..)
                 .allow_hyphen_values(true)
         )
@@ -172,13 +179,12 @@ fn main() {
     let update = matches.get_flag("update");
     let doctor = matches.get_flag("doctor");
     let build_command = matches.get_flag("build-command");
-    let plugin = matches.get_one::<String>("plugin").cloned();
     let run_module = matches.get_one::<String>("run-module").cloned();
     let run_args = matches.get_many::<String>("run-args")
         .map(|v| v.map(|s| s.to_string()).collect())
         .unwrap_or_default();
-    let plugin_name = matches.get_one::<String>("plugin-name").cloned();
-    let plugin_args: Vec<_> = matches.get_many::<String>("plugin-args")
+    let positional = matches.get_one::<String>("positional").cloned();
+    let positional_args: Vec<_> = matches.get_many::<String>("positional-args")
         .map(|v| v.map(|s| s.to_string()).collect())
         .unwrap_or_default();
 
@@ -191,9 +197,42 @@ fn main() {
         _ if doctor => doctor::execute(&config_dir, &modules_dir, false),
         _ if build_command => build_command::execute(&modules_dir, &registry_path),
 
-        // Plugin management via --plugin flag
-        _ if let Some(action) = &plugin => {
-            match action.as_str() {
+        // Run module (--run-module flag)
+        _ if let Some(name) = &run_module => {
+            run::execute(&modules_dir, &registry_path, name, run_args)
+        }
+
+        // Repo subcommand: anvil add-repo <user/repo>
+        _ if positional.as_deref() == Some("add-repo") => {
+            let source = positional_args.first().cloned();
+            match source {
+                Some(s) => repos::execute(&config_dir, vec!["add-repo".to_string(), s]),
+                None => {
+                    eprintln!("Missing repo source. Usage: anvil add-repo <user/repo>");
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        // List repos: anvil list-repos
+        _ if positional.as_deref() == Some("list-repos") => {
+            repos::execute(&config_dir, vec!["list-repos".to_string()])
+        }
+
+        // Search mods: anvil search-mods <term>
+        _ if positional.as_deref() == Some("search-mods") => {
+            repos::execute(&config_dir, positional_args)
+        }
+
+        // Install mods: anvil install-mods <mod> [<mod>...]
+        _ if positional.as_deref() == Some("install-mods") => {
+            repos::execute(&config_dir, positional_args)
+        }
+
+        // Plugin subcommand: anvil plugin <action> [args]
+        _ if positional.as_deref() == Some("plugin") => {
+            let action = positional_args.first().map(|s| s.as_str()).unwrap_or("list");
+            match action {
                 "list" => {
                     for p in plugin_manager.discover_plugins().iter() {
                         let status = if p.enabled { "enabled" } else { "disabled" };
@@ -202,14 +241,11 @@ fn main() {
                     0
                 }
                 "add" => {
-                    // Add requires a source argument - expect it in plugin_args
-                    let source = match plugin_args.first() {
-                        Some(s) => s,
-                        None => {
-                            eprintln!("Missing plugin source. Usage: anvil --plugin add <source>");
-                            std::process::exit(1);
-                        }
-                    };
+                    let source = positional_args.get(1).map(|s| s.as_str()).unwrap_or("");
+                    if source.is_empty() {
+                        eprintln!("Missing plugin source. Usage: anvil plugin add <source>");
+                        std::process::exit(1);
+                    }
                     if let Err(e) = crate::plugins::commands::plugin_add(source) {
                         eprintln!("Error: {}", e);
                         1
@@ -218,13 +254,11 @@ fn main() {
                     }
                 }
                 "remove" | "rm" => {
-                    let name = match plugin_args.first() {
-                        Some(n) => n,
-                        None => {
-                            eprintln!("Missing plugin name. Usage: anvil --plugin remove <name>");
-                            std::process::exit(1);
-                        }
-                    };
+                    let name = positional_args.get(1).map(|s| s.as_str()).unwrap_or("");
+                    if name.is_empty() {
+                        eprintln!("Missing plugin name. Usage: anvil plugin remove <name>");
+                        std::process::exit(1);
+                    }
                     if let Err(e) = crate::plugins::commands::plugin_remove(name) {
                         eprintln!("Error: {}", e);
                         1
@@ -233,7 +267,7 @@ fn main() {
                     }
                 }
                 "search" => {
-                    let query = plugin_args.first().map_or("", |s| s.as_str());
+                    let query = positional_args.get(1).map_or("", |s| s.as_str());
                     crate::plugins::commands::plugin_search(query);
                     0
                 }
@@ -246,19 +280,14 @@ fn main() {
         }
 
         // Direct plugin passthrough: anvil <plugin-name> [args]
-        // This MUST happen before the run subcommand check
-        _ if let Some(name) = &plugin_name => {
-            if let Err(e) = plugin_manager.run_plugin(name, plugin_args.clone()) {
+        // This must be last since any unknown command could be a plugin
+        _ if let Some(name) = &positional => {
+            if let Err(e) = plugin_manager.run_plugin(name, positional_args.clone()) {
                 eprintln!("Error: {}", e);
                 1
             } else {
                 0
             }
-        }
-
-        // Run module
-        _ if let Some(name) = &run_module => {
-            run::execute(&modules_dir, &registry_path, name, run_args)
         }
 
         // None (no args) - show help
