@@ -121,18 +121,16 @@ fn register_help_for(plugin_name: &str, help_text: &str) {
 
 /// API function: executes a shell command string and returns stdout
 fn shell(cmd: &str) -> Result<String, String> {
-    std::process::Command::new("bash")
+    let output = std::process::Command::new("bash")
         .arg("-c")
         .arg(cmd)
         .output()
-        .map(|output| {
-            if output.status.success() {
-                String::from_utf8_lossy(&output.stdout).to_string()
-            } else {
-                Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)))
-            }
-        })
-        .map_err(|e| format!("Failed to execute shell command: {}", e))?
+        .map_err(|e| format!("Failed to execute shell command: {}", e))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)))
+    }
 }
 
 /// Wrapper around the Rhai script engine with Anvil-specific APIs.

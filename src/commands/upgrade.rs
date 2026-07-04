@@ -1,62 +1,12 @@
 use std::path::Path;
-use std::fs;
 
-const DEFAULT_COMMUNITY_REPO: &str = "Akinus21/Anvil-modules";
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct RepoConfig {
-    repos: Vec<Repo>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct Repo {
-    user: String,
-    repo: String,
-    is_default: bool,
-}
-
-#[derive(serde::Deserialize)]
-struct RegistryJson {
-    version: u32,
-    modules: Vec<RegistryModule>,
-}
-
-#[allow(dead_code)]
-#[derive(serde::Deserialize)]
-struct RegistryModule {
-    id: String,
-    name: String,
-    version: String,
-    author: Option<String>,
-    license: Option<String>,
-    repository: Option<String>,
-    description: Option<String>,
-    tags: Option<Vec<String>>,
-    min_anvil_version: Option<String>,
-    last_updated: Option<String>,
-}
-
-pub fn execute(config_dir: &Path, args: Vec<String>) -> i32 {
-    let subcommand = args.first().map(|s| s.as_str()).unwrap_or("all");
+pub fn execute(_config_dir: &Path, args: Vec<String>) -> i32 {
+    let subcommand = args.first().map(|s| s.as_str()).unwrap_or("plugins");
 
     match subcommand {
         "anvil" | "self" => upgrade_anvil(),
-        "modules" | "mods" => {
-            let repos_file = config_dir.join("repos.json");
-            let modules_dir = config_dir.join("modules");
-            upgrade_modules(&repos_file, &modules_dir)
-        }
-        "all" | _ => {
-            let anvil_result = upgrade_anvil();
-            let repos_file = config_dir.join("repos.json");
-            let modules_dir = config_dir.join("modules");
-            let mod_result = upgrade_modules(&repos_file, &modules_dir);
-
-            if anvil_result == 2 && mod_result == 2 {
-                0
-            } else {
-                anvil_result.max(mod_result)
-            }
+        "plugins" | _ => {
+            upgrade_plugins()
         }
     }
 }
@@ -149,6 +99,8 @@ fn upgrade_anvil() -> i32 {
 }
 
 fn get_installed_anvil_version() -> Option<String> {
+    use std::fs;
+    
     let output = std::process::Command::new("brew")
         .args(["info", "--json", "anvil"])
         .output()
@@ -192,176 +144,23 @@ fn get_installed_anvil_version() -> Option<String> {
     None
 }
 
-fn load_repos_config(repos_file: &Path) -> RepoConfig {
-    if let Ok(content) = fs::read_to_string(repos_file) {
-        if let Ok(config) = serde_json::from_str(&content) {
-            return config;
-        }
-    }
-    RepoConfig { repos: Vec::new() }
-}
+fn upgrade_plugins() -> i32 {
+    println!("Checking for plugin updates...\n");
 
-fn upgrade_modules(repos_file: &Path, modules_dir: &Path) -> i32 {
-    println!("\nChecking for module updates...\n");
+    let plugin_manager = crate::plugins::PluginManager::new();
+    let plugins = plugin_manager.discover_plugins();
 
-    let config = load_repos_config(repos_file);
-
-    let repos_to_check: Vec<Repo> = if config.repos.is_empty() {
-        vec![Repo {
-            user: DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
-            repo: DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
-            is_default: true,
-        }]
-    } else {
-        config.repos.clone()
-    };
-
-    let local_modules: Vec<String> = if modules_dir.exists() {
-        if let Ok(entries) = fs::read_dir(modules_dir) {
-            entries
-                .filter_map(|e| e.ok())
-                .filter(|e| e.path().is_dir())
-                .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
-                .collect()
-        } else {
-            Vec::new()
-        }
-    } else {
-        Vec::new()
-    };
-
-    if local_modules.is_empty() {
-        println!("No modules installed.");
+    if plugins.is_empty() {
+        println!("No plugins installed.");
         return 2;
     }
 
-    let mut updated = 0;
-    let mut failed: Vec<String> = Vec::new();
-    let mut up_to_date = 0;
+    println!("Found {} plugin(s)", plugins.len());
+    println!("Note: Plugin auto-update not yet implemented.");
+    println!("To update plugins, remove and re-add them:");
+    println!("  anvil plugin remove <name>");
+    println!("  anvil plugin add <source>");
 
-    for module_name in &local_modules {
-        let module_path = modules_dir.join(module_name);
-        let manifest_path = module_path.join("manifest.xml");
-
-        for repo in &repos_to_check {
-            let registry_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-                repo.user, repo.repo
-            );
-
-            if let Ok(resp) = ureq::get(&registry_url).call() {
-                if let Ok(body) = resp.into_string() {
-                    if let Ok(registry) = serde_json::from_str::<RegistryJson>(&body) {
-                        if let Some(remote_module) = registry.modules.iter().find(|m| m.id.to_lowercase() == module_name.to_lowercase()) {
-                            let local_version = if let Ok(local_content) = fs::read_to_string(&manifest_path) {
-                                extract_version_from_manifest(&local_content)
-                            } else {
-                                None
-                            };
-
-                            match local_version {
-                                Some(lv) if lv != remote_module.version => {
-                                    println!("Updating '{}': {} -> {}",
-                                        module_name, lv, remote_module.version);
-
-                                    if let Err(e) = download_module(module_name, repo, modules_dir) {
-                                        eprintln!("  Failed to update: {}", e);
-                                        failed.push(module_name.clone());
-                                    } else {
-                                        updated += 1;
-                                    }
-                                }
-                                Some(_) => {
-                                    up_to_date += 1;
-                                }
-                                None => {
-                                    if fs::read_to_string(&manifest_path).is_ok() {
-                                        println!("No version tag in local manifest for '{}', downloading latest...", module_name);
-                                        match download_module(module_name, repo, modules_dir) {
-                                            Ok(_) => {
-                                                updated += 1;
-                                                if let Ok(new_content) = fs::read_to_string(&manifest_path) {
-                                                    let remote_ver = &remote_module.version;
-                                                    if !new_content.contains("<version>") {
-                                                        let new_manifest = new_content.replace("<module>", &format!("<module>\n    <version>{}</version>", remote_ver));
-                                                        if let Ok(_) = fs::write(&manifest_path, new_manifest) {
-                                                            println!("  Added version tag: {}", remote_ver);
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Err(e) => {
-                                                eprintln!("  Failed to update: {}", e);
-                                                failed.push(module_name.clone());
-                                            }
-                                        }
-                                    } else {
-                                        println!("Could not read manifest for '{}', downloading...", module_name);
-                                        if let Err(e) = download_module(module_name, repo, modules_dir) {
-                                            eprintln!("  Failed to update: {}", e);
-                                            failed.push(module_name.clone());
-                                        } else {
-                                            updated += 1;
-                                        }
-                                    }
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if updated == 0 && failed.is_empty() {
-        println!("All modules are up-to-date! ({} modules checked)", local_modules.len());
-        return 2;
-    }
-
-    if updated > 0 {
-        let _ = crate::modules::ModuleManager::_write_aliases_to_file(modules_dir, &modules_dir.parent().unwrap().join("aliases.sh"));
-        let _ = crate::commands::update::execute(modules_dir, &modules_dir.parent().unwrap().join("registry.json"));
-    }
-
-    println!("\nModule update complete: {} updated, {} failed, {} up-to-date", updated, failed.len(), up_to_date);
-    if !failed.is_empty() {
-        println!("Failed: {}", failed.join(", "));
-    }
-
-    if failed.is_empty() { 0 } else { 1 }
-}
-
-fn extract_version_from_manifest(content: &str) -> Option<String> {
-    if let Some(start) = content.find("<version>") {
-        let start = start + 9;
-        if let Some(end) = content.find("</version>") {
-            return Some(content[start..end].to_string());
-        }
-    }
-    None
-}
-
-fn download_module(module_name: &str, repo: &Repo, modules_dir: &Path) -> Result<(), String> {
-    let module_url = format!(
-        "https://raw.githubusercontent.com/{}/{}/main/{}/manifest.xml",
-        repo.user, repo.repo, module_name
-    );
-
-    let response = ureq::get(&module_url)
-        .call()
-        .map_err(|e| format!("Failed to fetch: {}", e))?;
-
-    let manifest_xml = response
-        .into_string()
-        .map_err(|e| format!("Failed to read response: {}", e))?;
-
-    let module_path = modules_dir.join(module_name);
-    fs::create_dir_all(&module_path)
-        .map_err(|e| format!("Failed to create directory: {}", e))?;
-
-    fs::write(module_path.join("manifest.xml"), manifest_xml)
-        .map_err(|e| format!("Failed to write manifest: {}", e))?;
-
-    Ok(())
+    // TODO: Implement actual plugin update logic when plugin registry exists
+    0
 }

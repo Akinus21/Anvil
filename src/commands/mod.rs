@@ -1,14 +1,8 @@
-pub mod add;
 pub mod build_command;
 pub mod completions;
-pub mod edit_tui;
 pub mod help_cmd;
-pub mod list;
 pub mod plugin;
-pub mod rm;
-pub mod update;
 pub mod doctor;
-pub mod run;
 pub mod completion;
 pub mod repos;
 pub mod autoupdate;

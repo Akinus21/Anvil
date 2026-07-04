@@ -1,6 +1,6 @@
 use std::path::Path;
 
-pub fn execute(config_dir: &Path, modules_dir: &Path, no_fix: bool) -> i32 {
+pub fn execute(config_dir: &Path, no_fix: bool) -> i32 {
     println!("Anvil Doctor - Diagnosing issues...\n");
 
     let mut issues_found = 0;
@@ -28,27 +28,6 @@ pub fn execute(config_dir: &Path, modules_dir: &Path, no_fix: bool) -> i32 {
         println!("  [OK] Config directory exists");
     }
 
-    if !modules_dir.exists() {
-        if !no_fix {
-            match std::fs::create_dir_all(modules_dir) {
-                Ok(_) => {
-                    println!("  [FIXED] Created modules directory: {:?}", modules_dir);
-                    fixed += 1;
-                }
-                Err(e) => {
-                    println!("  [ERROR] Failed to create modules directory: {}", e);
-                    issues_found += 1;
-                }
-            }
-        } else {
-            println!("  [WARN] Modules directory does not exist: {:?}", modules_dir);
-            println!("         Run without --no-fix to create it automatically");
-            issues_found += 1;
-        }
-    } else {
-        println!("  [OK] Modules directory exists");
-    }
-
     println!("\n=== Shell Configuration ===");
     let home = dirs::home_dir().unwrap_or_default();
     let shell_files = vec![
@@ -57,16 +36,13 @@ pub fn execute(config_dir: &Path, modules_dir: &Path, no_fix: bool) -> i32 {
     ];
 
     let mut anvil_in_shell = false;
-    let mut aliases_sourced = false;
     for shell_file in &shell_files {
         if shell_file.exists() {
             let content = std::fs::read_to_string(shell_file).unwrap_or_default();
             if content.contains("anvil") {
                 println!("  [OK] anvil found in {:?}", shell_file);
                 anvil_in_shell = true;
-            }
-            if content.contains("aliases.sh") {
-                aliases_sourced = true;
+                break;
             }
         }
     }
@@ -75,7 +51,6 @@ pub fn execute(config_dir: &Path, modules_dir: &Path, no_fix: bool) -> i32 {
         let export_line = format!(r#"# Anvil
 export ANVIL_HOME="{}"
 export PATH="$ANVIL_HOME/bin:$PATH"
-source "$ANVIL_HOME/aliases.sh"
 "#, config_dir.display());
         for shell_file in &shell_files {
             if shell_file.exists() {
@@ -87,43 +62,12 @@ source "$ANVIL_HOME/aliases.sh"
                                     println!("  [FIXED] Added Anvil to {:?}", shell_file);
                                     fixed += 1;
                                     anvil_in_shell = true;
-                                    aliases_sourced = true;
                                 }
                                 Err(e) => {
                                     println!("  [ERROR] Failed to update {:?}: {}", shell_file, e);
                                     issues_found += 1;
                                 }
                             }
-                        }
-                    }
-                    Err(e) => {
-                        println!("  [ERROR] Failed to read {:?}: {}", shell_file, e);
-                        issues_found += 1;
-                    }
-                }
-            }
-        }
-    }
-
-    if !aliases_sourced && !no_fix && anvil_in_shell {
-        let source_line = "source \"$ANVIL_HOME/aliases.sh\"\n";
-        for shell_file in &shell_files {
-            if shell_file.exists() {
-                match std::fs::read_to_string(shell_file) {
-                    Ok(content) => {
-                        if content.contains("anvil") && !content.contains("aliases.sh") {
-                            let new_content = content.trim_end().to_string() + "\n" + source_line;
-                            match std::fs::write(shell_file, new_content) {
-                                Ok(_) => {
-                                    println!("  [FIXED] Added aliases sourcing to {:?}", shell_file);
-                                    fixed += 1;
-                                }
-                                Err(e) => {
-                                    println!("  [ERROR] Failed to update {:?}: {}", shell_file, e);
-                                    issues_found += 1;
-                                }
-                            }
-                            break;
                         }
                     }
                     Err(e) => {
@@ -144,93 +88,10 @@ source "$ANVIL_HOME/aliases.sh"
     println!("  Detected scheduler: {}", scheduler);
 
     match scheduler {
-        "systemd" => check_systemd_autoupdate(config_dir, no_fix, &mut fixed, &mut issues_found),
+        "systemd" => check_systemd_autoupdate(no_fix, &mut fixed, &mut issues_found),
         "launchd" => check_launchd_autoupdate(no_fix, &mut fixed, &mut issues_found),
         "cron" => check_cron_autoupdate(no_fix, &mut fixed, &mut issues_found),
         _ => println!("  [OK] No autoupdate scheduler detected"),
-    }
-
-    println!("\n=== Aliases File ===");
-    let aliases_file = config_dir.join("aliases.sh");
-    if aliases_file.exists() {
-        println!("  [OK] Aliases file exists: {:?}", aliases_file);
-    } else {
-        if !no_fix {
-            let default_aliases = r#"# Anvil Aliases
-# This file is auto-generated
-
-alias ak='anvil'
-alias akt='anvil'
-alias anvil-update='anvil update'
-alias anvil-doctor='anvil doctor'
-alias anvil-add='anvil add'
-alias anvil-rm='anvil rm'
-alias anvil-edit='anvil edit'
-"#;
-            match std::fs::write(&aliases_file, default_aliases) {
-                Ok(_) => {
-                    println!("  [FIXED] Created aliases file: {:?}", aliases_file);
-                    fixed += 1;
-                    use std::os::unix::fs::PermissionsExt;
-                    let perms = std::fs::Permissions::from_mode(0o755);
-                    let _ = std::fs::set_permissions(&aliases_file, perms);
-                }
-                Err(e) => {
-                    println!("  [ERROR] Failed to create aliases file: {}", e);
-                    issues_found += 1;
-                }
-            }
-        } else {
-            println!("  [WARN] Aliases file not found: {:?}", aliases_file);
-            println!("         Run without --no-fix to create it automatically");
-            issues_found += 1;
-        }
-    }
-
-    println!("\n=== Registry File ===");
-    let registry_file = config_dir.join("registry.json");
-    if !registry_file.exists() {
-        if !no_fix {
-            match std::fs::write(&registry_file, "{\"modules\": []}") {
-                Ok(_) => {
-                    println!("  [FIXED] Created registry file: {:?}", registry_file);
-                    fixed += 1;
-                }
-                Err(e) => {
-                    println!("  [ERROR] Failed to create registry: {}", e);
-                    issues_found += 1;
-                }
-            }
-        } else {
-            println!("  [WARN] Registry file not found: {:?}", registry_file);
-            println!("         Run without --no-fix to create it automatically");
-            issues_found += 1;
-        }
-    } else {
-        println!("  [OK] Registry file exists");
-    }
-
-    println!("\n=== Repos Config ===");
-    let repos_file = config_dir.join("repos.json");
-    if !repos_file.exists() {
-        if !no_fix {
-            match std::fs::write(&repos_file, "{\"repos\": []}") {
-                Ok(_) => {
-                    println!("  [FIXED] Created repos config: {:?}", repos_file);
-                    fixed += 1;
-                }
-                Err(e) => {
-                    println!("  [ERROR] Failed to create repos config: {}", e);
-                    issues_found += 1;
-                }
-            }
-        } else {
-            println!("  [WARN] Repos config not found: {:?}", repos_file);
-            println!("         Run without --no-fix to create it automatically");
-            issues_found += 1;
-        }
-    } else {
-        println!("  [OK] Repos config exists");
     }
 
     println!("\n=== Binary Installation ===");
@@ -307,79 +168,6 @@ alias anvil-edit='anvil edit'
         println!("  [INFO] Could not connect to check for updates");
     }
 
-    println!("\n=== Module Integrity ===");
-    if let Ok(modules) = crate::modules::ModuleManager::scan_modules(modules_dir) {
-        if modules.is_empty() {
-            println!("  [INFO] No modules installed");
-        } else {
-            println!("  [OK] {} modules found", modules.len());
-
-            for (name, manifest) in &modules {
-                let module_path = modules_dir.join(name);
-                let mut module_issues = 0;
-
-                if !manifest.name.to_lowercase().contains(&name.to_lowercase()) {
-                    println!("  [WARN] Module '{}': name mismatch with folder", name);
-                    module_issues += 1;
-                }
-
-                let manifest_path = module_path.join("manifest.xml");
-                if !manifest_path.exists() {
-                    println!("  [WARN] Module '{}': manifest.xml missing", name);
-                    module_issues += 1;
-                    if !no_fix {
-                        let default_manifest = format!(r#"<?xml version="1.0"?>
-<module>
-    <name>{}</name>
-    <executable></executable>
-</module>
-"#, name);
-                        if std::fs::write(&manifest_path, default_manifest).is_ok() {
-                            println!("    [FIXED] Created missing manifest.xml for '{}'", name);
-                            fixed += 1;
-                        }
-                        module_issues -= 1;
-                    }
-                }
-
-                let readme_path = module_path.join("README.md");
-                if !readme_path.exists() {
-                    if !no_fix {
-                        let default_readme = format!("# {}\n\nDescribe what this module does here.\n", name);
-                        if std::fs::write(&readme_path, default_readme).is_ok() {
-                            println!("    [FIXED] Created missing README.md for '{}'", name);
-                            fixed += 1;
-                        }
-                    } else {
-                        println!("  [INFO] Module '{}': README.md missing (run without --no-fix to create)", name);
-                    }
-                }
-
-                if module_issues > 0 {
-                    issues_found += module_issues;
-                }
-            }
-        }
-    }
-
-    println!("\n=== Broken Symlinks in Modules ===");
-    if let Ok(entries) = std::fs::read_dir(modules_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_symlink() && !path.exists() {
-                println!("  [WARN] Broken symlink: {:?}", path);
-                issues_found += 1;
-                if !no_fix {
-                    if std::fs::remove_file(&path).is_ok() {
-                        println!("    [FIXED] Removed broken symlink");
-                        fixed += 1;
-                        issues_found -= 1;
-                    }
-                }
-            }
-        }
-    }
-
     println!("\n=== Completions ===");
     let completions_dir = config_dir.join("completions");
     let completion_files = vec![
@@ -451,7 +239,7 @@ fn detect_scheduler() -> &'static str {
     "unknown"
 }
 
-fn check_systemd_autoupdate(_config_dir: &Path, no_fix: bool, fixed: &mut i32, issues_found: &mut i32) {
+fn check_systemd_autoupdate(no_fix: bool, fixed: &mut i32, issues_found: &mut i32) {
     let home = dirs::home_dir().unwrap_or_default();
     let service_path = home.join(".config/systemd/user/anvil-updater.service");
     let timer_path = home.join(".config/systemd/user/anvil-updater.timer");

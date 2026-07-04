@@ -42,7 +42,7 @@ pub fn execute(config_dir: &Path, args: Vec<String>) -> i32 {
 }
 
 fn generate_bash_completion() -> String {
-    let commands = "run add edit rm list update doctor help build-command edit_aliases completion add-repo list-repos search-mods install-mods add-mod update-mod inspect-mod autoupdate upgrade";
+    let commands = "add-repo list-repos search-mods autoupdate upgrade plugin";
     format!(r#"# anvil bash completion
 
 _anvil() {{
@@ -50,15 +50,14 @@ _anvil() {{
     COMPREPLY=()
     cur="{{{{COMP_WORDS[COMP_CWORD]}}}}"
     prev="{{{{COMP_WORDS[COMP_CWORD-1]}}}}"
-    opts="{}"
+    opts="{commands}"
 
     case "${{prev}}" in
-        run|edit|rm|inspect-mod)
-            local modules=$(anvil list 2>/dev/null | grep -oE '^\S+' | tr '\n' ' ')
-            COMPREPLY=($(compgen -W "${{modules}}" -- "${{cur}}"))
-            ;;
         upgrade)
-            COMPREPLY=($(compgen -W "anvil modules all" -- "${{cur}}"))
+            COMPREPLY=($(compgen -W "plugins anvil" -- "${{cur}}"))
+            ;;
+        plugin)
+            COMPREPLY=($(compgen -W "list add remove search" -- "${{cur}}"))
             ;;
         *)
             COMPREPLY=($(compgen -W "${{opts}}" -- "${{cur}}"))
@@ -66,17 +65,17 @@ _anvil() {{
     esac
 }}
 complete -F _anvil anvil
-"#, commands)
+"#)
 }
 
 fn generate_zsh_completion() -> String {
-    let commands_list = ["run", "add", "edit", "rm", "list", "update", "doctor", "help", "build-command", "edit_aliases", "completion", "add-repo", "list-repos", "search-mods", "search-mod", "mod-search", "install-mods", "install-mod", "mod-install", "add-mod", "update-mod", "inspect-mod", "autoupdate", "upgrade"];
+    let commands_list = ["add-repo", "list-repos", "search-mods", "autoupdate", "upgrade", "plugin"];
     let commands = commands_list.iter().map(|s| format!("'{}'", s)).collect::<Vec<_>>().join(" ");
-    let upgrade_targets = "'anvil' 'modules' 'all'";
+    let upgrade_targets = "'plugins' 'anvil'";
     format!(r#"# anvil zsh completion
 
 _anvil() {{
-    local -a commands modules upgrade_opts
+    local -a commands upgrade_opts
     commands=({commands})
     upgrade_opts=({upgrade_targets})
 
@@ -86,12 +85,11 @@ _anvil() {{
     fi
 
     case "${{words[2]}}" in
-        run|edit|rm|inspect-mod)
-            modules=($(anvil list 2>/dev/null | grep -oE '^\S+' | tr '\n' ' '))
-            _describe 'module' modules
-            ;;
         upgrade)
             _describe 'target' upgrade_opts
+            ;;
+        plugin)
+            _describe 'plugin action' 'list' 'add' 'remove' 'search'
             ;;
     esac
 }}
@@ -103,32 +101,22 @@ _anvil "$@"
 fn generate_fish_completion() -> String {
     r#"# anvil fish completion
 
-function __anvil_modules
-    anvil list 2>/dev/null | grep -oE '^\S+' | tr '\n' ' '
-end
-
-complete -c anvil -n '__fish_seen_subcommand_from run edit rm inspect-mod' -a '(__anvil_modules)' -d 'module'
-complete -c anvil -n '__fish_seen_subcommand_from upgrade' -a 'anvil modules all' -d 'target'
-complete -c anvil -f -a 'run' -d 'Run a module'
-complete -c anvil -f -a 'add' -d 'Add a module (-l for symlink)'
-complete -c anvil -f -a 'edit' -d 'Edit a module manifest'
-complete -c anvil -f -a 'rm' -d 'Remove a module'
-complete -c anvil -f -a 'list' -d 'List installed modules'
-complete -c anvil -f -a 'update' -d 'Rebuild the registry'
-complete -c anvil -f -a 'doctor' -d 'Diagnose issues'
-complete -c anvil -f -a 'help' -d 'Show help'
-complete -c anvil -f -a 'build-command' -d 'Create command module'
-complete -c anvil -f -a 'edit_aliases' -d 'Edit aliases'
-complete -c anvil -f -a 'completion' -d 'Generate completions'
 complete -c anvil -f -a 'add-repo' -d 'Add a repo'
 complete -c anvil -f -a 'list-repos' -d 'List repos'
-complete -c anvil -f -a 'search-mods' -d 'Search modules (alias: search-mod, mod-search)'
-complete -c anvil -f -a 'install-mods' -d 'Install modules (alias: install-mod, mod-install)'
-complete -c anvil -f -a 'add-mod' -d 'Submit module to repo'
-complete -c anvil -f -a 'update-mod' -d 'Update module in repo (owner only)'
-complete -c anvil -f -a 'inspect-mod' -d 'Show module contents'
+complete -c anvil -f -a 'search-mods' -d 'Search modules'
 complete -c anvil -f -a 'autoupdate' -d 'Manage autoupdate'
-complete -c anvil -f -a 'upgrade' -d 'Upgrade anvil and/or modules'
+complete -c anvil -f -a 'upgrade' -d 'Upgrade plugins/anvil'
+complete -c anvil -f -a 'plugin' -d 'Plugin management'
+
+# Upgrade target completions
+complete -c anvil -n '__fish_seen_subcommand_from upgrade' -a 'plugins' -d 'Upgrade plugins'
+complete -c anvil -n '__fish_seen_subcommand_from upgrade' -a 'anvil' -d 'Upgrade anvil'
+
+# Plugin action completions
+complete -c anvil -n '__fish_seen_subcommand_from plugin' -a 'list' -d 'List plugins'
+complete -c anvil -n '__fish_seen_subcommand_from plugin' -a 'add' -d 'Add plugin'
+complete -c anvil -n '__fish_seen_subcommand_from plugin' -a 'remove' -d 'Remove plugin'
+complete -c anvil -n '__fish_seen_subcommand_from plugin' -a 'search' -d 'Search plugins'
 "#.to_string()
 }
 
@@ -155,12 +143,12 @@ fn install_completion(config_dir: &Path, shell: &str, script: &str) -> i32 {
     match shell {
         "bash" => {
             let rc_file = home.join(".bashrc");
-            let completion_line = "source \"$AKTOOLS_HOME/completions/anvil\"\n";
+            let completion_line = "source \"$ANVIL_HOME/completions/anvil\"\n";
             add_to_shell_config(&rc_file, "[ -f ~/.anvil/completions/anvil ] && source ~/.anvil/completions/anvil", completion_line);
         }
         "zsh" => {
             let rc_file = home.join(".zshrc");
-            let completion_line = "fpath+=\"$AKTOOLS_HOME/completions\"\n";
+            let completion_line = "fpath+=\"$ANVIL_HOME/completions\"\n";
             add_to_shell_config(&rc_file, "[ -f ~/.anvil/completions/_anvil ] && fpath+=~/.anvil/completions", &completion_line);
         }
         "fish" => {

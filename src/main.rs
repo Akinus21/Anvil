@@ -2,11 +2,9 @@ use clap::{Command, Arg, ArgAction};
 use std::path::PathBuf;
 
 mod commands;
-mod modules;
 mod plugins;
-mod registry;
 
-use commands::{build_command, doctor, update, run, repos};
+use commands::{autoupdate, build_command, doctor, repos, upgrade};
 use plugins::PluginManager;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -30,12 +28,9 @@ USAGE:
     anvil [OPTIONS]
     anvil <plugin-name> [args]    Run a plugin directly
     anvil plugin <action>          Plugin management (list, add, remove, search)
-    anvil add-repo <user/repo>    Add a community repo
-    anvil run <module> [args]     Run a module
 
 OPTIONS:
     -d, --debug                   Print debug info
-    --update                      Update the module registry
     --doctor                      Diagnose and fix issues
     --build-command               Build a new command interactively
     -h, --help                    Print help
@@ -51,12 +46,10 @@ REPO COMMANDS:
     anvil add-repo <user/repo>     Add a community repo
     anvil list-repos               List configured repos
     anvil search-mods <term>       Search modules in repos
-    anvil install-mods <mod>      Install module(s) from repos
 {plugin_help_text}
 EXAMPLES:
     anvil my-plugin arg1 arg2     Run a plugin with arguments
     anvil procfind python         Run procfind plugin with arg "python"
-    anvil run mymodule -- arg1    Run a module with arguments
     anvil plugin list              Show all installed plugins
     anvil add-repo user/repo      Add a plugin repository
     anvil --doctor                Diagnose configuration issues
@@ -76,12 +69,6 @@ For more information, see: anvil --help"#
                 .help("Print debug info")
         )
         .arg(
-            Arg::new("update")
-                .long("update")
-                .action(ArgAction::SetTrue)
-                .help("Update the module registry")
-        )
-        .arg(
             Arg::new("doctor")
                 .long("doctor")
                 .action(ArgAction::SetTrue)
@@ -95,7 +82,6 @@ For more information, see: anvil --help"#
         )
         // Positional arg for subcommands OR plugin passthrough
         // When plugin flag is set: this is plugin-action (list, add, remove, search)
-        // When add-repo flag is set: this is repo-source (user/repo)
         // Otherwise: this is plugin-name to run directly
         .arg(
             Arg::new("positional")
@@ -106,22 +92,6 @@ For more information, see: anvil --help"#
         .arg(
             Arg::new("positional-args")
                 .help("Additional arguments")
-                .num_args(..)
-                .allow_hyphen_values(true)
-        )
-        // For run module: anvil run <module> [args]
-        .arg(
-            Arg::new("run-module")
-                .help("Run a module by name")
-                .long("run-module")
-                .value_name("name")
-                .num_args(1)
-        )
-        .arg(
-            Arg::new("run-args")
-                .help("Arguments passed to the module")
-                .long("run-args")
-                .value_name("args")
                 .num_args(..)
                 .allow_hyphen_values(true)
         )
@@ -140,14 +110,6 @@ fn get_config_dir() -> PathBuf {
         .join(".anvil")
 }
 
-fn get_modules_dir() -> PathBuf {
-    get_config_dir().join("modules")
-}
-
-fn get_registry_path() -> PathBuf {
-    get_config_dir().join("registry.json")
-}
-
 fn get_log_path() -> PathBuf {
     get_config_dir().join("anvil.log")
 }
@@ -160,8 +122,6 @@ fn main() {
 
     let matches = build_cli().get_matches();
     let config_dir = get_config_dir();
-    let modules_dir = get_modules_dir();
-    let registry_path = get_registry_path();
 
     // Initialize PluginManager early to auto-discover plugins before anything else.
     // This ensures any .rhai files dropped in the plugins folder are immediately available.
@@ -170,19 +130,12 @@ fn main() {
     let debug = matches.get_flag("debug");
     if debug {
         eprintln!("Config dir: {:?}", config_dir);
-        eprintln!("Modules dir: {:?}", modules_dir);
-        eprintln!("Registry: {:?}", registry_path);
         eprintln!("Log file: {:?}", get_log_path());
         eprintln!("Plugins dir: {:?}", plugin_manager.plugins_dir());
     }
 
-    let update = matches.get_flag("update");
     let doctor = matches.get_flag("doctor");
     let build_command = matches.get_flag("build-command");
-    let run_module = matches.get_one::<String>("run-module").cloned();
-    let run_args = matches.get_many::<String>("run-args")
-        .map(|v| v.map(|s| s.to_string()).collect())
-        .unwrap_or_default();
     let positional = matches.get_one::<String>("positional").cloned();
     let positional_args: Vec<_> = matches.get_many::<String>("positional-args")
         .map(|v| v.map(|s| s.to_string()).collect())
@@ -193,14 +146,8 @@ fn main() {
         _ if debug => 0,
 
         // Built-in commands
-        _ if update => update::execute(&modules_dir, &registry_path),
-        _ if doctor => doctor::execute(&config_dir, &modules_dir, false),
-        _ if build_command => build_command::execute(&modules_dir, &registry_path),
-
-        // Run module (--run-module flag)
-        _ if let Some(name) = &run_module => {
-            run::execute(&modules_dir, &registry_path, name, run_args)
-        }
+        _ if doctor => doctor::execute(&config_dir, false),
+        _ if build_command => build_command::execute(&config_dir),
 
         // Repo subcommand: anvil add-repo <user/repo>
         _ if positional.as_deref() == Some("add-repo") => {
@@ -227,6 +174,16 @@ fn main() {
         // Install mods: anvil install-mods <mod> [<mod>...]
         _ if positional.as_deref() == Some("install-mods") => {
             repos::execute(&config_dir, positional_args)
+        }
+
+        // Upgrade command: anvil upgrade [plugins|anvil]
+        _ if positional.as_deref() == Some("upgrade") => {
+            upgrade::execute(&config_dir, positional_args)
+        }
+
+        // Autoupdate command: anvil autoupdate <subcommand>
+        _ if positional.as_deref() == Some("autoupdate") => {
+            autoupdate::execute(&config_dir, positional_args)
         }
 
         // Plugin subcommand: anvil plugin <action> [args]
