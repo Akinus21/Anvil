@@ -45,7 +45,6 @@ PLUGIN COMMANDS:
 REPO COMMANDS:
     anvil add-repo <user/repo>     Add a community repo
     anvil list-repos               List configured repos
-    anvil search-mods <term>       Search modules in repos
 {plugin_help_text}
 EXAMPLES:
     anvil my-plugin arg1 arg2     Run a plugin with arguments
@@ -164,16 +163,6 @@ fn main() {
         // List repos: anvil list-repos
         _ if positional.as_deref() == Some("list-repos") => {
             repos::execute(&config_dir, vec!["list-repos".to_string()])
-        }
-
-        // Search mods: anvil search-mods <term>
-        _ if positional.as_deref() == Some("search-mods") => {
-            repos::execute(&config_dir, positional_args)
-        }
-
-        // Install mods: anvil install-mods <mod> [<mod>...]
-        _ if positional.as_deref() == Some("install-mods") => {
-            repos::execute(&config_dir, positional_args)
         }
 
         // Upgrade command: anvil upgrade [plugins|anvil]

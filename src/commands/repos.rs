@@ -1,8 +1,6 @@
 use std::path::Path;
 use std::fs;
 
-const DEFAULT_COMMUNITY_REPO: &str = "Akinus21/Anvil-modules";
-
 #[derive(serde::Serialize, serde::Deserialize)]
 struct RepoConfig {
     repos: Vec<Repo>,
@@ -104,27 +102,6 @@ fn construct_raw_url(server_url: &str, owner: &str, repo: &str, path: &str) -> S
     }
 }
 
-#[allow(dead_code)]
-#[derive(serde::Deserialize)]
-struct RegistryJson {
-    version: u32,
-    modules: Vec<RegistryModule>,
-}
-
-#[derive(serde::Deserialize)]
-struct RegistryModule {
-    id: String,
-    name: String,
-    version: String,
-    author: Option<String>,
-    license: Option<String>,
-    repository: Option<String>,
-    description: Option<String>,
-    tags: Option<Vec<String>>,
-    min_anvil_version: Option<String>,
-    last_updated: Option<String>,
-}
-
 pub fn execute(config_dir: &Path, args: Vec<String>) -> i32 {
     let subcommand = args.first().map(|s| s.as_str()).unwrap_or("list-repos");
     let repos_file = config_dir.join("repos.json");
@@ -133,13 +110,11 @@ pub fn execute(config_dir: &Path, args: Vec<String>) -> i32 {
     match subcommand {
         "add-repo" => add_repo(&repos_file, &remaining_args),
         "list-repos" => list_repos(&repos_file),
-        "search-mods" | "search-mod" | "mod-search" => search_modules(&repos_file, &remaining_args),
         _ => {
             println!("Unknown subcommand: {}", subcommand);
             println!("Usage:");
             println!("  anvil add-repo <user/repo>   Add a repo to track");
-            println!("  anvil list-repos             List configured repos");
-            println!("  anvil search-mods <term>     Search modules");
+            println!("  anvil list-repos              List configured repos");
             1
         }
     }
@@ -202,8 +177,7 @@ fn list_repos(repos_file: &Path) -> i32 {
     let config = load_repos_config(repos_file);
 
     if config.repos.is_empty() {
-        println!("No repos configured. Using default community repo:");
-        println!("  {} (default)", DEFAULT_COMMUNITY_REPO);
+        println!("No repos configured.");
         return 0;
     }
 
@@ -214,73 +188,6 @@ fn list_repos(repos_file: &Path) -> i32 {
             println!("  {}/{}{}", repo.user, repo.repo, mark);
         } else {
             println!("  {}/{}{} ({})", repo.user, repo.repo, mark, repo.server_url);
-        }
-    }
-    0
-}
-
-fn search_modules(repos_file: &Path, args: &[String]) -> i32 {
-    if args.is_empty() {
-        println!("Usage: anvil search-mods <term>");
-        return 1;
-    }
-
-    let query = args.join(" ").to_lowercase();
-    let config = load_repos_config(repos_file);
-    let mut all_modules: Vec<(String, RegistryModule)> = Vec::new();
-
-    let repos_to_search: Vec<Repo> = if config.repos.is_empty() {
-        vec![Repo {
-            user: DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
-            repo: DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
-            server_url: "https://github.com".to_string(),
-            is_default: true,
-        }]
-    } else {
-        config.repos
-    };
-
-    println!("Searching for: {}", query);
-    for repo in repos_to_search {
-        let url = construct_raw_url(&repo.server_url, &repo.user, &repo.repo, "registry.json");
-
-        match ureq::get(&url).call() {
-            Ok(response) => {
-                if let Ok(body) = response.into_string() {
-                    if let Ok(registry) = serde_json::from_str::<RegistryJson>(&body) {
-                        for module in registry.modules {
-                            if module.id.to_lowercase().contains(&query)
-                                || module.name.to_lowercase().contains(&query)
-                                || module.description.as_ref().map(|d| d.to_lowercase().contains(&query)).unwrap_or(false)
-                                || module.tags.as_ref().map(|t| t.iter().any(|tag| tag.to_lowercase().contains(&query))).unwrap_or(false)
-                            {
-                                all_modules.push((format!("{}/{}", repo.user, repo.repo), module));
-                            }
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                println!("Warning: Could not fetch {}: {}", repo.repo, e);
-            }
-        }
-    }
-
-    if all_modules.is_empty() {
-        println!("No modules found matching: {}", query);
-    } else {
-        println!("\nFound {} module(s):", all_modules.len());
-        for (repo_name, module) in all_modules {
-            println!("\n  [{}]", repo_name);
-            println!("  {:20} ({})", module.name, module.id);
-            if let Some(desc) = &module.description {
-                println!("  {}", desc);
-            }
-            if let Some(tags) = &module.tags {
-                if !tags.is_empty() {
-                    println!("  Tags: {}", tags.join(", "));
-                }
-            }
         }
     }
     0
