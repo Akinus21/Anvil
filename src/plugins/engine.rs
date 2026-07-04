@@ -127,7 +127,7 @@ fn shell(cmd: &str) -> Result<String, String> {
         .output()
         .map(|output| {
             if output.status.success() {
-                String::from_utf8_lossy(&output.stdout).to_string()
+                Ok(String::from_utf8_lossy(&output.stdout).to_string())
             } else {
                 Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)))
             }
