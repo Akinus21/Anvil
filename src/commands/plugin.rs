@@ -81,24 +81,22 @@ fn plugin_add(args: &[String], plugins_dir: &Path, repos_file: &Path) -> i32 {
 fn install_from_registry(plugin_name: &str, plugins_dir: &Path, repos_file: &Path) -> i32 {
     let config = load_repos_config(repos_file);
 
-    let repos_to_search: Vec<(String, String)> = if config.is_empty() {
+    let repos_to_search: Vec<(String, String, String)> = if config.is_empty() {
         vec![(
+            "https://github.com".to_string(),
             DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
             DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
         )]
     } else {
-        config.iter().map(|r| (r.user.clone(), r.repo.clone())).collect()
+        config.iter().map(|r| (r.server_url.clone(), r.user.clone(), r.repo.clone())).collect()
     };
 
     let plugin_name_lower = plugin_name.to_lowercase();
     let mut found = false;
     let mut installed = false;
 
-    for (user, repo) in repos_to_search {
-        let registry_url = format!(
-            "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-            user, repo
-        );
+    for (server_url, user, repo) in repos_to_search {
+        let registry_url = construct_raw_url(&server_url, &user, &repo, "registry.json");
 
         println!("Searching in {}/{}...", user, repo);
 
@@ -113,10 +111,7 @@ fn install_from_registry(plugin_name: &str, plugins_dir: &Path, repos_file: &Pat
                             }
 
                             // Fetch the plugin file
-                            let plugin_url = format!(
-                                "https://raw.githubusercontent.com/{}/{}/main/{}/plugin.rhai",
-                                user, repo, plugin_name
-                            );
+                            let plugin_url = construct_raw_url(&server_url, &user, &repo, &format!("{}/plugin.rhai", plugin_name));
 
                             match ureq::get(&plugin_url).call() {
                                 Ok(resp) => {
@@ -132,10 +127,7 @@ fn install_from_registry(plugin_name: &str, plugins_dir: &Path, repos_file: &Pat
                                 }
                                 Err(_e) => {
                                     // Try manifest.xml approach (for modules that work as plugins)
-                                    let manifest_url = format!(
-                                        "https://raw.githubusercontent.com/{}/{}/main/{}/manifest.xml",
-                                        user, repo, plugin_name
-                                    );
+                                    let manifest_url = construct_raw_url(&server_url, &user, &repo, &format!("{}/manifest.xml", plugin_name));
                                     match ureq::get(&manifest_url).call() {
                                         Ok(resp) => {
                                             if let Ok(manifest) = resp.into_string() {
@@ -181,7 +173,7 @@ fn install_from_registry(plugin_name: &str, plugins_dir: &Path, repos_file: &Pat
 }
 
 fn install_from_custom_repo(source: &str, plugins_dir: &Path) -> i32 {
-    // Handle user/repo:plugin-name or user/repo/plugin-name
+    // Handle user/repo:plugin-name, user/repo/plugin-name, or full URL
     let parts: Vec<&str> = source.split(':').collect();
     let (user_repo, plugin_name) = if parts.len() == 2 {
         (parts[0].to_string(), parts[1])
@@ -192,26 +184,23 @@ fn install_from_custom_repo(source: &str, plugins_dir: &Path) -> i32 {
             let user_repo_parts = &parts[..parts.len() - 1];
             (user_repo_parts.join("/"), repo)
         } else {
-            println!("Invalid format. Use user/repo:plugin-name");
+            println!("Invalid format. Use user/repo:plugin-name or full URL");
             return 1;
         }
     };
 
-    let repo_parts: Vec<&str> = user_repo.split('/').collect();
-    if repo_parts.len() != 2 {
-        println!("Invalid repo format. Use user/repo");
-        return 1;
-    }
+    // Parse the repo (handles both owner/repo and full URLs)
+    let (server_url, user, repo) = match parse_repo_input(&user_repo) {
+        Ok(result) => result,
+        Err(e) => {
+            println!("Error: {}", e);
+            return 1;
+        }
+    };
 
-    let user = repo_parts[0];
-    let repo = repo_parts[1];
+    println!("Fetching from {}/{} ({})...", user, repo, server_url);
 
-    println!("Fetching from {}/{}...", user, repo);
-
-    let registry_url = format!(
-        "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-        user, repo
-    );
+    let registry_url = construct_raw_url(&server_url, &user, &repo, "registry.json");
 
     match ureq::get(&registry_url).call() {
         Ok(response) => {
@@ -221,10 +210,7 @@ fn install_from_custom_repo(source: &str, plugins_dir: &Path) -> i32 {
                     if let Some(module) = registry.modules.iter().find(|m| m.id.to_lowercase() == plugin_name_lower) {
                         println!("Found plugin: {} ({})", module.name, module.id);
 
-                        let plugin_url = format!(
-                            "https://raw.githubusercontent.com/{}/{}/main/{}/plugin.rhai",
-                            user, repo, plugin_name
-                        );
+                        let plugin_url = construct_raw_url(&server_url, &user, &repo, &format!("{}/plugin.rhai", plugin_name));
 
                         match ureq::get(&plugin_url).call() {
                             Ok(resp) => {
@@ -376,24 +362,22 @@ fn plugin_search(repos_file: &Path, args: &[String]) -> i32 {
     let query = args.join(" ").to_lowercase();
     let config = load_repos_config(repos_file);
 
-    let repos_to_search: Vec<(String, String)> = if config.is_empty() {
+    let repos_to_search: Vec<(String, String, String)> = if config.is_empty() {
         vec![(
+            "https://github.com".to_string(),
             DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
             DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
         )]
     } else {
-        config.iter().map(|r| (r.user.clone(), r.repo.clone())).collect()
+        config.iter().map(|r| (r.server_url.clone(), r.user.clone(), r.repo.clone())).collect()
     };
 
     println!("Searching for: {}\n", query);
 
     let mut found_any = false;
 
-    for (user, repo) in repos_to_search {
-        let registry_url = format!(
-            "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-            user, repo
-        );
+    for (server_url, user, repo) in repos_to_search {
+        let registry_url = construct_raw_url(&server_url, &user, &repo, "registry.json");
 
         match ureq::get(&registry_url).call() {
             Ok(response) => {
@@ -440,7 +424,81 @@ pub struct Repo {
     pub user: String,
     pub repo: String,
     #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
     pub is_default: bool,
+}
+
+/// Parses a repo input (URL or owner/repo) and returns (server_url, owner, repo).
+fn parse_repo_input(input: &str) -> Result<(String, String, String), String> {
+    if input.is_empty() {
+        return Err("Repo input cannot be empty".to_string());
+    }
+
+    if input.starts_with("https://") || input.starts_with("http://") {
+        return parse_repo_url(input);
+    }
+
+    let parts: Vec<&str> = input.split('/').collect();
+    if parts.len() != 2 {
+        return Err(format!("Invalid repo format: '{}'. Use owner/repo or full URL", input));
+    }
+
+    let owner = parts[0].to_string();
+    let repo = parts[1].to_string();
+
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Owner and repo cannot be empty".to_string());
+    }
+
+    Ok(("https://github.com".to_string(), owner, repo))
+}
+
+fn parse_repo_url(url: &str) -> Result<(String, String, String), String> {
+    let url = url.trim_end_matches('/');
+
+    let without_protocol = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+
+    let parts: Vec<&str> = without_protocol.split('/').collect();
+    if parts.len() < 2 {
+        return Err(format!("Invalid URL format: {}", url));
+    }
+
+    let host = parts[0].to_string();
+    let owner = parts[1].to_string();
+    let repo = parts.get(2).map(|s| s.to_string()).ok_or_else(|| {
+        format!("URL must contain owner and repo: {}", url)
+    })?;
+
+    let server_url = if host == "github.com" {
+        "https://github.com".to_string()
+    } else {
+        format!("https://{}", host)
+    };
+
+    Ok((server_url, owner, repo))
+}
+
+/// Constructs the raw content URL for a given repo based on server type.
+fn construct_raw_url(server_url: &str, owner: &str, repo: &str, path: &str) -> String {
+    if server_url == "https://github.com" {
+        format!(
+            "https://raw.githubusercontent.com/{}/{}/main/{}",
+            owner, repo, path
+        )
+    } else if server_url.contains("gitlab") {
+        format!(
+            "{}/{}/{}/-/raw/main/{}",
+            server_url, owner, repo, path
+        )
+    } else {
+        format!(
+            "{}/{}/{}/raw/main/{}",
+            server_url, owner, repo, path
+        )
+    }
 }
 
 fn load_repos_config(repos_file: &Path) -> Vec<Repo> {

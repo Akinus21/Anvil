@@ -13,7 +13,96 @@ struct RepoConfig {
 struct Repo {
     user: String,
     repo: String,
+    #[serde(default)]
+    server_url: String,
+    #[serde(default)]
     is_default: bool,
+}
+
+/// Parses a repo input (URL or owner/repo) and returns (server_url, owner, repo).
+/// Detects server type from hostname patterns.
+fn parse_repo_input(input: &str) -> Result<(String, String, String), String> {
+    // Early exit for empty input
+    if input.is_empty() {
+        return Err("Repo input cannot be empty".to_string());
+    }
+
+    // Handle full HTTPS URL
+    if input.starts_with("https://") || input.starts_with("http://") {
+        return parse_repo_url(input);
+    }
+
+    // Handle owner/repo format (GitHub default)
+    let parts: Vec<&str> = input.split('/').collect();
+    if parts.len() != 2 {
+        return Err(format!("Invalid repo format: '{}'. Use owner/repo or full URL", input));
+    }
+
+    let owner = parts[0].to_string();
+    let repo = parts[1].to_string();
+
+    // Validate basic format
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Owner and repo cannot be empty".to_string());
+    }
+
+    // GitHub is the default
+    Ok(("https://github.com".to_string(), owner, repo))
+}
+
+/// Parses a full repository URL and extracts server_url, owner, and repo.
+fn parse_repo_url(url: &str) -> Result<(String, String, String), String> {
+    // Parse the URL to extract hostname and path
+    let url = url.trim_end_matches('/');
+
+    // Extract hostname from URL
+    let without_protocol = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+
+    let parts: Vec<&str> = without_protocol.split('/').collect();
+    if parts.len() < 2 {
+        return Err(format!("Invalid URL format: {}", url));
+    }
+
+    let host = parts[0].to_string();
+    let owner = parts[1].to_string();
+    let repo = parts.get(2).map(|s| s.to_string()).ok_or_else(|| {
+        format!("URL must contain owner and repo: {}", url)
+    })?;
+
+    // Determine server URL based on host
+    let server_url = if host == "github.com" {
+        "https://github.com".to_string()
+    } else {
+        // Forgejo, Gitea, GitLab, or other self-hosted
+        format!("https://{}", host)
+    };
+
+    Ok((server_url, owner, repo))
+}
+
+/// Constructs the raw content URL for a given repo based on server type.
+fn construct_raw_url(server_url: &str, owner: &str, repo: &str, path: &str) -> String {
+    if server_url == "https://github.com" {
+        // GitHub uses raw.githubusercontent.com
+        format!(
+            "https://raw.githubusercontent.com/{}/{}/main/{}",
+            owner, repo, path
+        )
+    } else if server_url.contains("gitlab") {
+        // GitLab uses /-/raw/ for raw files
+        format!(
+            "{}/{}/{}/-/raw/main/{}",
+            server_url, owner, repo, path
+        )
+    } else {
+        // Forgejo, Gitea, and others use /raw/ endpoint
+        format!(
+            "{}/{}/{}/raw/main/{}",
+            server_url, owner, repo, path
+        )
+    }
 }
 
 #[allow(dead_code)]
@@ -68,42 +157,45 @@ pub fn execute(config_dir: &Path, args: Vec<String>) -> i32 {
 
 fn add_repo(repos_file: &Path, args: &[String]) -> i32 {
     if args.is_empty() {
-        println!("Usage: anvil add-repo <user/repo>");
-        println!("Example: anvil add-repo myname/my-plugins");
+        println!("Usage: anvil add-repo <user/repo> or <full-url>");
+        println!("Examples:");
+        println!("  anvil add-repo myname/my-plugins");
+        println!("  anvil add-repo https://forge.akinus21.com/akinus/anvil-plugins");
         return 1;
     }
 
     let input = &args[0];
-    if !input.contains('/') {
-        println!("Invalid repo format. Use: user/repo");
-        return 1;
-    }
 
-    let parts: Vec<&str> = input.split('/').collect();
-    let user = parts[0].to_string();
-    let repo = parts[1].to_string();
+    // Parse the repo input (URL or owner/repo)
+    let (server_url, user, repo) = match parse_repo_input(input) {
+        Ok(result) => result,
+        Err(e) => {
+            println!("Error: {}", e);
+            return 1;
+        }
+    };
 
     let mut config = load_repos_config(repos_file);
 
-    if config.repos.iter().any(|r| r.user == user && r.repo == repo) {
-        println!("Repo {}/{} is already tracked", user, repo);
+    // Check if repo is already tracked (match by server_url + user + repo)
+    if config.repos.iter().any(|r| r.server_url == server_url && r.user == user && r.repo == repo) {
+        println!("Repo {}/{} from {} is already tracked", user, repo, server_url);
         return 1;
     }
 
-    let test_url = format!(
-        "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-        user, repo
-    );
+    // Test connectivity using the registry.json endpoint
+    let test_url = construct_raw_url(&server_url, &user, &repo, "registry.json");
 
-    println!("Checking repo...");
+    println!("Checking repo at {}...", server_url);
     if let Err(e) = ureq::get(&test_url).call() {
-        println!("Error: Could not fetch {}/{} - {}", user, repo, e);
+        println!("Error: Could not fetch {}/{} from {} - {}", user, repo, server_url, e);
         return 1;
     }
 
     config.repos.push(Repo {
         user,
         repo,
+        server_url,
         is_default: false,
     });
 
@@ -128,7 +220,11 @@ fn list_repos(repos_file: &Path) -> i32 {
     println!("Configured repos:");
     for repo in &config.repos {
         let mark = if repo.is_default { " [default]" } else { "" };
-        println!("  {}/{}{}", repo.user, repo.repo, mark);
+        if repo.server_url == "https://github.com" {
+            println!("  {}/{}{}", repo.user, repo.repo, mark);
+        } else {
+            println!("  {}/{}{} ({})", repo.user, repo.repo, mark, repo.server_url);
+        }
     }
     0
 }
@@ -147,6 +243,7 @@ fn search_modules(repos_file: &Path, args: &[String]) -> i32 {
         vec![Repo {
             user: DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
             repo: DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
+            server_url: "https://github.com".to_string(),
             is_default: true,
         }]
     } else {
@@ -155,10 +252,7 @@ fn search_modules(repos_file: &Path, args: &[String]) -> i32 {
 
     println!("Searching for: {}", query);
     for repo in repos_to_search {
-        let url = format!(
-            "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-            repo.user, repo.repo
-        );
+        let url = construct_raw_url(&repo.server_url, &repo.user, &repo.repo, "registry.json");
 
         match ureq::get(&url).call() {
             Ok(response) => {
@@ -215,6 +309,7 @@ fn install_modules(repos_file: &Path, modules_dir: &Path, config_dir: &Path, arg
         vec![Repo {
             user: DEFAULT_COMMUNITY_REPO.split('/').next().unwrap().to_string(),
             repo: DEFAULT_COMMUNITY_REPO.split('/').nth(1).unwrap().to_string(),
+            server_url: "https://github.com".to_string(),
             is_default: true,
         }]
     } else {
@@ -229,15 +324,9 @@ fn install_modules(repos_file: &Path, modules_dir: &Path, config_dir: &Path, arg
         let mut found = false;
 
         for repo in &repos_to_search {
-            let registry_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/main/registry.json",
-                repo.user, repo.repo
-            );
+            let registry_url = construct_raw_url(&repo.server_url, &repo.user, &repo.repo, "registry.json");
 
-            let module_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/main/{}/manifest.xml",
-                repo.user, repo.repo, module_name
-            );
+            let module_url = construct_raw_url(&repo.server_url, &repo.user, &repo.repo, &format!("{}/manifest.xml", module_name));
 
             match ureq::get(&registry_url).call() {
                 Ok(response) => {
