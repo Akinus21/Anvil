@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn execute(_config_dir: &Path, args: Vec<String>) -> i32 {
     let subcommand = args.first().map(|s| s.as_str()).unwrap_or("plugins");
@@ -155,12 +155,148 @@ fn upgrade_plugins() -> i32 {
         return 2;
     }
 
-    println!("Found {} plugin(s)", plugins.len());
-    println!("Note: Plugin auto-update not yet implemented.");
-    println!("To update plugins, remove and re-add them:");
-    println!("  anvil plugin remove <name>");
-    println!("  anvil plugin add <source>");
+    // Load configured repos
+    let repos_file = dirs::home_dir()
+        .map(|h| h.join(".config/anvil/repos.json"))
+        .unwrap_or_else(|| PathBuf::from(".config/anvil/repos.json"));
 
-    // TODO: Implement actual plugin update logic when plugin registry exists
-    0
+    let repos = load_repos(&repos_file);
+
+    if repos.is_empty() {
+        println!("No repos configured. Add repos with 'anvil add-repo <user/repo>'");
+        println!("Plugin upgrade unavailable without configured repos.");
+        return 1;
+    }
+
+    let mut updated = 0;
+    let mut failed = 0;
+
+    for plugin in &plugins {
+        // Check each plugin against all repos
+        let plugin_name = &plugin.name;
+        let mut found_update = false;
+
+        for repo in &repos {
+            let registry_url = format!(
+                "{}/{}/{}/raw/main/registry.json",
+                repo.server_url, repo.user, repo.repo
+            );
+
+            // Fetch registry from this repo
+            if let Ok(resp) = ureq::get(&registry_url).call() {
+                if let Ok(body) = resp.into_string() {
+                    if let Ok(registry) = serde_json::from_str::<serde_json::Value>(&body) {
+                        // Look for this plugin in the registry
+                        if let Some(plugins_arr) = registry.get("plugins").and_then(|p| p.as_array()) {
+                            for item in plugins_arr {
+                                if item.get("name").and_then(|n| n.as_str()) == Some(plugin_name.as_str()) {
+                                    let remote_version = item.get("version")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("0.0.0");
+                                    
+                                    // For now, just re-download if found in registry
+                                    if let Some(download_url) = item.get("download_url")
+                                        .and_then(|u| u.as_str())
+                                    {
+                                        println!("Updating '{}' from {}/{}...", plugin_name, repo.user, repo.repo);
+                                        
+                                        // Download the plugin
+                                        match download_plugin(plugin_name, download_url, &plugin.path) {
+                                            Ok(_) => {
+                                                println!("  Updated {} to version {}", plugin_name, remote_version);
+                                                updated += 1;
+                                                found_update = true;
+                                            }
+                                            Err(e) => {
+                                                eprintln!("  Failed to update '{}': {}", plugin_name, e);
+                                                failed += 1;
+                                            }
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if found_update {
+                break; // Move to next plugin once updated
+            }
+        }
+    }
+
+    println!("\nUpgrade complete: {} updated, {} failed", updated, failed);
+
+    if updated == 0 && failed == 0 {
+        println!("All plugins are up-to-date.");
+        2
+    } else if failed > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Repo {
+    user: String,
+    repo: String,
+    server_url: String,
+}
+
+fn load_repos(repos_file: &Path) -> Vec<Repo> {
+    use std::fs;
+
+    if !repos_file.exists() {
+        return Vec::new();
+    }
+
+    if let Ok(content) = fs::read_to_string(repos_file) {
+        if let Ok(config) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(repos_arr) = config.get("repos").and_then(|r| r.as_array()) {
+                return repos_arr
+                    .iter()
+                    .filter_map(|r| {
+                        Some(Repo {
+                            user: r.get("user")?.as_str()?.to_string(),
+                            repo: r.get("repo")?.as_str()?.to_string(),
+                            server_url: r.get("server_url")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("https://github.com")
+                                .to_string(),
+                        })
+                    })
+                    .collect();
+            }
+        }
+    }
+
+    Vec::new()
+}
+
+fn download_plugin(name: &str, url: &str, dest: &Path) -> Result<(), String> {
+    // Handle both single .rhai files and URLs pointing to directories
+    let response = ureq::get(url)
+        .set("Accept", "application/octet-stream")
+        .call()
+        .map_err(|e| format!("Failed to download: {}", e))?;
+
+    let body = response
+        .into_string()
+        .map_err(|e| format!("Failed to read response: {}", e))?;
+
+    if dest.is_dir() {
+        // Write to plugin.rhai inside the directory
+        let plugin_file = dest.join("plugin.rhai");
+        std::fs::write(&plugin_file, body)
+            .map_err(|e| format!("Failed to write plugin file: {}", e))?;
+    } else {
+        // Overwrite the file directly
+        std::fs::write(dest, body)
+            .map_err(|e| format!("Failed to write plugin file: {}", e))?;
+    }
+
+    Ok(())
 }
