@@ -80,7 +80,7 @@ jobs:
           }
 
           CHANGED=0
-          for wf in level1-main level2-devops level3-issues; do
+          for wf in level-pipeline.reusable; do
             TEMPLATE_FILE="$TEMPLATE_DIR/${wf}.yml"
             LOCAL_FILE="$WORKFLOW_DIR/${wf}.yml"
 
