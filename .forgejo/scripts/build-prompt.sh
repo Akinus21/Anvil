@@ -124,7 +124,13 @@ Commit each fix: `git add -A && git commit -m "fix(ci): AI build-fix iteration N
 6. Create release via API: `POST .../releases` with tag vN, body from /tmp/notes.txt
 7. Upload artifact to release
 8. If LANG is rust/go: build x86_64+arm64 bottles, pack as .tar.gz, upload
-9. If BREW_TAP_ENABLED=true: render Formula/ file with bottle shas, commit+push, sync to tap repo
+9. If BREW_TAP_ENABLED=true:
+   a. Read the existing Formula/akclip.rb (or find it with ls Formula/)
+   b. Build bottles (x86_64 and arm64) as described in "Bottle Building" section above
+   c. Render the Formula/ file with new version and bottle shas
+   d. Clone BREW_TAP_REPO using TAP_TOKEN
+   e. Copy updated Formula/ file to the tap repo
+   f. Commit and push to the tap repo main branch using TAP_TOKEN
 10. Run tidy (see step 4)
 
 **If push to devops WITH `[issue]` in commit message:**
@@ -163,7 +169,13 @@ git config user.email "$BOT_EMAIL"
 ## API
 
 Base: `$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY`
-Use `github.token` for in-repo ops. For homebrew tap: `TAP_TOKEN` env var.
+Use `github.token` for in-repo operations (releases, PRs, branch deletion).
+
+For the homebrew tap cross-repo push, use TAP_TOKEN:
+- Clone the tap repo: `git clone https://$TAP_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git /tmp/tap`
+- Update the Formula/ file with new version and bottle shas
+- Commit and push: `git add . && git commit -m "Update $BIN to v$VERSION" && git push https://$TAP_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git main`
+
 
 ## Artifact Paths
 
@@ -178,6 +190,39 @@ Use `github.token` for in-repo ops. For homebrew tap: `TAP_TOKEN` env var.
 $BOTTLE_NAME/$VERSION/bin/$BIN
 ```
 Tar: `tar czf /tmp/$NAME-$VERSION.$ARCH.bottle.tar.gz $BOTTLE_NAME`
+
+## Bottle Building (rust/go only)
+
+When LANG is rust or go and BREW_TAP_ENABLED=true:
+
+1. Detect the bottle name from the Formula/ file: `grep ' Bottle "' Formula/*.rb` or look for the bottle name in the Formula
+2. Build for both architectures:
+   ```bash
+   # For rust: build with cross
+   cargo build --release --target x86_64-unknown-linux-gnu
+   cargo build --release --target aarch64-unknown-linux-gnu
+   
+   # For go: build with GOOS=linux GOARCH=amd64 and GOARCH=arm64
+   CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o dist/$BIN
+   CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -o dist/$BIN
+   ```
+3. Create bottle directory structure:
+   ```bash
+   BOTTLE_NAME="akclip"  # or from SOURCE_BIN_NAME
+   VERSION="0.0.93"      # from version file
+   mkdir -p /tmp/bottles/$BOTTLE_NAME/$VERSION/bin
+   cp dist/$BIN /tmp/bottles/$BOTTLE_NAME/$VERSION/bin/
+   ```
+4. Pack bottles:
+   ```bash
+   tar czf /tmp/$BOTTLE_NAME-$VERSION.x86_64.bottle.tar.gz -C /tmp/bottles/$BOTTLE_NAME/$VERSION .
+   tar czf /tmp/$BOTTLE_NAME-$VERSION.arm64.bottle.tar.gz -C /tmp/bottles/$BOTTLE_NAME/$VERSION .
+   ```
+5. Calculate shasums:
+   ```bash
+   shasum -a 256 /tmp/$BOTTLE_NAME-$VERSION.*.bottle.tar.gz
+   ```
+6. Upload bottles to the release (use the upload endpoint from step 7)
 
 ## Exit
 
