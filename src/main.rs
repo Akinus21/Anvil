@@ -227,21 +227,20 @@ fn main() {
 
         // Direct plugin passthrough: anvil <plugin-name> [args]
         // This must be last since any unknown command could be a plugin
-        _ if let Some(name) = &positional => {
-            if let Err(e) = plugin_manager.run_plugin(name, positional_args.clone()) {
-                eprintln!("Error: {}", e);
-                1
+        _ => {
+            if let Some(name) = &positional {
+                if let Err(e) = plugin_manager.run_plugin(name, positional_args.clone()) {
+                    eprintln!("Error: {}", e);
+                    1
+                } else {
+                    0
+                }
             } else {
+                // Build CLI to trigger help display via clap
+                build_cli().print_help().unwrap();
+                println!();
                 0
             }
-        }
-
-        // None (no args) - show help
-        _ => {
-            // Build CLI to trigger help display via clap
-            build_cli().print_help().unwrap();
-            println!();
-            0
         }
     };
 
