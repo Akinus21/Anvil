@@ -146,6 +146,11 @@ fn get_log_path() -> PathBuf {
 }
 
 fn main() {
+    // Ensure required directories exist before any other operations.
+    if let Err(e) = PluginManager::ensure_directories() {
+        eprintln!("Warning: {}", e);
+    }
+
     let matches = build_cli().get_matches();
     let config_dir = get_config_dir();
     let modules_dir = get_modules_dir();

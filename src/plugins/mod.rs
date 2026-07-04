@@ -32,6 +32,37 @@ impl PluginManager {
         }
     }
 
+    /// Ensures all required Anvil directories exist, creating them if necessary.
+    /// Creates: ~/.config/anvil, ~/.local/share/anvil/plugins, ~/.local/bin
+    pub fn ensure_directories() -> Result<(), String> {
+        // ~/.config/anvil (config directory)
+        let config_dir = dirs::home_dir()
+            .map(|h| h.join(".config/anvil"))
+            .unwrap_or_else(|| PathBuf::from(".config/anvil"));
+        if !config_dir.exists() {
+            fs::create_dir_all(&config_dir)
+                .map_err(|e| format!("failed to create config directory '{}': {}", config_dir.display(), e))?;
+        }
+
+        // ~/.local/share/anvil/plugins (plugins directory)
+        let plugins_dir = discovery::plugins_dir();
+        if !plugins_dir.exists() {
+            fs::create_dir_all(&plugins_dir)
+                .map_err(|e| format!("failed to create plugins directory '{}': {}", plugins_dir.display(), e))?;
+        }
+
+        // ~/.local/bin (for the `anv` symlink)
+        let local_bin = dirs::home_dir()
+            .map(|h| h.join(".local/bin"))
+            .unwrap_or_else(|| PathBuf::from(".local/bin"));
+        if !local_bin.exists() {
+            fs::create_dir_all(&local_bin)
+                .map_err(|e| format!("failed to create local bin directory '{}': {}", local_bin.display(), e))?;
+        }
+
+        Ok(())
+    }
+
     /// Scans `~/.local/share/anvil/plugins/` for `.rhai` files and directories containing `plugin.rhai`.
     pub fn discover_plugins(&self) -> Vec<Plugin> {
         discovery::discover_plugins()
