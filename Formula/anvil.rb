@@ -1,16 +1,16 @@
 class Anvil < Formula
   desc "Command-line utility"
   homepage "https://forge.akinus21.com/akinus/anvil"
-  url "https://forge.akinus21.com/akinus/anvil/releases/download/v0.0.51/anvil"
-  version "0.0.51"
-  sha256 "741a77ca0a4519cf710b9b040975beb071862d56ee7cfa2332132d3f9db1dc75"
+  url "https://forge.akinus21.com/akinus/anvil/releases/download/v0.0.52/anvil"
+  version "0.0.52"
+  sha256 "acaa07354dee8e6be63187f23d4ce9dc914625c9f92273162d45add2e94d93d3"
   license "MIT"
 
   bottle do
     rebuild 1
-    root_url "https://forge.akinus21.com/akinus/anvil/releases/download/v0.0.51"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: "d9dc36f7e6a893110ed8fe7d1a892e74766187b73f676e26ba9dc3832da2a67f"
-    sha256 cellar: :any_skip_relocation, arm64_linux:  "846512e6354d258c9bef0302e135bebbfe15949a0c51cad9d798a19a7c54f718"
+    root_url "https://forge.akinus21.com/akinus/anvil/releases/download/v0.0.52"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "0e9d077865fe655ede13f894dcffd52ef2453d358dd34d10ebb328f2bd7b2d16"
+    sha256 cellar: :any_skip_relocation, arm64_linux:  "c27c5c57b58584ef19bd0149ecc41a3f18b574da3c2adc55a6cc12bf8e68a09f"
   end
 
   def install
