@@ -42,7 +42,7 @@ pub fn execute(config_dir: &Path, args: Vec<String>) -> i32 {
 }
 
 fn generate_bash_completion() -> String {
-    let commands = "add-repo list-repos search-mods autoupdate upgrade plugin";
+    let commands = "add-repo list-repos autoupdate upgrade plugin";
     format!(r#"# anvil bash completion
 
 _anvil() {{
@@ -69,7 +69,7 @@ complete -F _anvil anvil
 }
 
 fn generate_zsh_completion() -> String {
-    let commands_list = ["add-repo", "list-repos", "search-mods", "autoupdate", "upgrade", "plugin"];
+    let commands_list = ["add-repo", "list-repos", "autoupdate", "upgrade", "plugin"];
     let commands = commands_list.iter().map(|s| format!("'{}'", s)).collect::<Vec<_>>().join(" ");
     let upgrade_targets = "'plugins' 'anvil'";
     format!(r#"# anvil zsh completion
@@ -103,7 +103,6 @@ fn generate_fish_completion() -> String {
 
 complete -c anvil -f -a 'add-repo' -d 'Add a repo'
 complete -c anvil -f -a 'list-repos' -d 'List repos'
-complete -c anvil -f -a 'search-mods' -d 'Search modules'
 complete -c anvil -f -a 'autoupdate' -d 'Manage autoupdate'
 complete -c anvil -f -a 'upgrade' -d 'Upgrade plugins/anvil'
 complete -c anvil -f -a 'plugin' -d 'Plugin management'

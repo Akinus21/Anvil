@@ -187,7 +187,7 @@ fn upgrade_plugins() -> i32 {
                 if let Ok(body) = resp.into_string() {
                     if let Ok(registry) = serde_json::from_str::<serde_json::Value>(&body) {
                         // Look for this plugin in the registry
-                        if let Some(plugins_arr) = registry.get("plugins").and_then(|p| p.as_array()) {
+                        if let Some(plugins_arr) = registry.get("modules").and_then(|p| p.as_array()) {
                             for item in plugins_arr {
                                 if item.get("name").and_then(|n| n.as_str()) == Some(plugin_name.as_str()) {
                                     let remote_version = item.get("version")

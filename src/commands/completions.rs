@@ -14,7 +14,7 @@ pub fn execute(shell: &str) -> Result<String, String> {
 }
 
 fn generate_bash_completion() -> String {
-    let commands = "add-repo list-repos search-mods autoupdate upgrade plugin";
+    let commands = "add-repo list-repos autoupdate upgrade plugin";
     
     format!(r#"# anvil bash completion
 
@@ -43,7 +43,7 @@ complete -F _anvil anvil
 
 fn generate_zsh_completion() -> String {
     let commands_list = [
-        "add-repo", "list-repos", "search-mods", "autoupdate", "upgrade", "plugin",
+        "add-repo", "list-repos", "autoupdate", "upgrade", "plugin",
     ];
     let commands = commands_list
         .iter()
@@ -84,7 +84,6 @@ fn generate_fish_completion() -> String {
 # Command completions
 complete -c anvil -f -a 'add-repo' -d 'Add a repo'
 complete -c anvil -f -a 'list-repos' -d 'List repos'
-complete -c anvil -f -a 'search-mods' -d 'Search modules'
 complete -c anvil -f -a 'autoupdate' -d 'Manage autoupdate'
 complete -c anvil -f -a 'upgrade' -d 'Upgrade plugins/anvil'
 complete -c anvil -f -a 'plugin' -d 'Plugin management'
@@ -105,7 +104,7 @@ complete -c anvil -n '__fish_seen_subcommand_from plugin' -a 'search' -d 'Search
 fn generate_powershell_completion() -> String {
     let script = r#"# anvil powershell completion
 
-$validCommands = @('add-repo', 'list-repos', 'search-mods', 'autoupdate', 'upgrade', 'plugin')
+$validCommands = @('add-repo', 'list-repos', 'autoupdate', 'upgrade', 'plugin')
 
 Register-ArgumentCompleter -CommandName anvil -ParameterName Command -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
@@ -123,7 +122,7 @@ fn generate_elvish_completion() -> String {
 use runtime
 
 set:& anvil-commands = [
-    add-repo list-repos search-mods autoupdate upgrade plugin
+    add-repo list-repos autoupdate upgrade plugin
 ]
 
 fn get-anvil-commands {

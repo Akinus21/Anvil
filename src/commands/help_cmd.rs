@@ -7,7 +7,6 @@ pub fn show_general_help() {
     println!("  anvil completion           Generate shell completions");
     println!("  anvil add-repo             Add a GitHub repo to track");
     println!("  anvil list-repos           List configured repos");
-    println!("  anvil search-mods          Search modules in repos");
     println!("  anvil autoupdate           Manage automatic updates");
     println!("  anvil upgrade [plugins]    Upgrade plugins or anvil itself");
     println!("  anvil plugin <action>      Plugin management (list, add, remove, search)");
