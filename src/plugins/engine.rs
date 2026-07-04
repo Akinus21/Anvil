@@ -119,6 +119,22 @@ fn register_help_for(plugin_name: &str, help_text: &str) {
     help_map.write().unwrap().insert(plugin_name.to_string(), help_text.to_string());
 }
 
+/// API function: executes a shell command string and returns stdout
+fn shell(cmd: &str) -> Result<String, String> {
+    std::process::Command::new("bash")
+        .arg("-c")
+        .arg(cmd)
+        .output()
+        .map(|output| {
+            if output.status.success() {
+                String::from_utf8_lossy(&output.stdout).to_string()
+            } else {
+                Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)))
+            }
+        })
+        .map_err(|e| format!("Failed to execute shell command: {}", e))?
+}
+
 /// Wrapper around the Rhai script engine with Anvil-specific APIs.
 pub struct ScriptEngine {
     engine: Engine,
@@ -181,6 +197,10 @@ impl ScriptEngine {
         // register_help(name, help_text) — registers help text for a plugin
         self.engine
             .register_fn("register_help", register_help_for);
+
+        // shell(cmd) — executes a shell command string and returns stdout
+        self.engine
+            .register_fn("shell", shell);
     }
 
     /// Returns a reference to the underlying Rhai engine.
