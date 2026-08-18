@@ -1,7 +1,0 @@
-/var/home/gabriel/Projects/anvil/target/debug/deps/scopeguard-d51049cd57d9c331.d: /var/home/gabriel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/scopeguard-1.2.0/src/lib.rs
-
-/var/home/gabriel/Projects/anvil/target/debug/deps/libscopeguard-d51049cd57d9c331.rlib: /var/home/gabriel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/scopeguard-1.2.0/src/lib.rs
-
-/var/home/gabriel/Projects/anvil/target/debug/deps/libscopeguard-d51049cd57d9c331.rmeta: /var/home/gabriel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/scopeguard-1.2.0/src/lib.rs
-
-/var/home/gabriel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/scopeguard-1.2.0/src/lib.rs:
