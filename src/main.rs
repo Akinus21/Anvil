@@ -39,7 +39,10 @@ OPTIONS:
 PLUGIN COMMANDS:
     anvil plugin list              List installed plugins
     anvil plugin add <source>      Add a plugin from registry or URL
+    anvil plugin install <name>    Install a plugin by name from configured repos
     anvil plugin remove <name>     Remove a plugin by name
+    anvil plugin enable <name>     Enable a disabled plugin
+    anvil plugin disable <name>    Disable a plugin
     anvil plugin search <query>    Search for plugins
 
 REPO COMMANDS:
@@ -217,9 +220,48 @@ fn main() {
                     crate::plugins::commands::plugin_search(query);
                     0
                 }
+                "install" => {
+                    let name = positional_args.get(1).map(|s| s.as_str()).unwrap_or("");
+                    if name.is_empty() {
+                        eprintln!("Missing plugin name. Usage: anvil plugin install <name>");
+                        std::process::exit(1);
+                    }
+                    if let Err(e) = crate::plugins::commands::plugin_install(name) {
+                        eprintln!("Error: {}", e);
+                        1
+                    } else {
+                        0
+                    }
+                }
+                "enable" => {
+                    let name = positional_args.get(1).map(|s| s.as_str()).unwrap_or("");
+                    if name.is_empty() {
+                        eprintln!("Missing plugin name. Usage: anvil plugin enable <name>");
+                        std::process::exit(1);
+                    }
+                    if let Err(e) = crate::plugins::commands::plugin_enable(name) {
+                        eprintln!("Error: {}", e);
+                        1
+                    } else {
+                        0
+                    }
+                }
+                "disable" => {
+                    let name = positional_args.get(1).map(|s| s.as_str()).unwrap_or("");
+                    if name.is_empty() {
+                        eprintln!("Missing plugin name. Usage: anvil plugin disable <name>");
+                        std::process::exit(1);
+                    }
+                    if let Err(e) = crate::plugins::commands::plugin_disable(name) {
+                        eprintln!("Error: {}", e);
+                        1
+                    } else {
+                        0
+                    }
+                }
                 _ => {
                     eprintln!("Unknown plugin action: {}", action);
-                    eprintln!("Valid actions: list, add, remove, search");
+                    eprintln!("Valid actions: list, add, install, remove, search, enable, disable");
                     1
                 }
             }

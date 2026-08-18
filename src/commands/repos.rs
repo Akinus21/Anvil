@@ -1,19 +1,19 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::fs;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct RepoConfig {
+pub struct RepoConfig {
     repos: Vec<Repo>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct Repo {
-    user: String,
-    repo: String,
+pub struct Repo {
+    pub user: String,
+    pub repo: String,
     #[serde(default)]
-    server_url: String,
+    pub server_url: String,
     #[serde(default)]
-    is_default: bool,
+    pub is_default: bool,
 }
 
 /// Parses a repo input (URL or owner/repo) and returns (server_url, owner, repo).
@@ -80,7 +80,7 @@ fn parse_repo_url(url: &str) -> Result<(String, String, String), String> {
 }
 
 /// Constructs the raw content URL for a given repo based on server type.
-fn construct_raw_url(server_url: &str, owner: &str, repo: &str, path: &str) -> String {
+pub fn construct_raw_url(server_url: &str, owner: &str, repo: &str, path: &str) -> String {
     if server_url == "https://github.com" {
         // GitHub uses raw.githubusercontent.com
         format!(
@@ -200,4 +200,14 @@ fn load_repos_config(repos_file: &Path) -> RepoConfig {
         }
     }
     RepoConfig { repos: Vec::new() }
+}
+
+/// Loads all configured repos from `~/.anvil/repos.json`, for use by
+/// other commands (e.g. `anvil plugin install`/`search`) that need to
+/// know which repos are tracked without going through `execute()`.
+pub fn load_all_repos() -> Vec<Repo> {
+    let repos_file = dirs::home_dir()
+        .map(|h| h.join(".anvil/repos.json"))
+        .unwrap_or_else(|| PathBuf::from(".anvil/repos.json"));
+    load_repos_config(&repos_file).repos
 }
