@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
-use rhai::{Array, Dynamic, Engine, Scope};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, Scope};
 
 /// Sandbox root directory for plugin file operations.
 static SANDBOX_ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -30,32 +30,27 @@ fn get_sandbox_root() -> &'static PathBuf {
             .join(".anvil").join("plugins")))
 }
 
-/// API function: prints a message prefixed with [plugin]
-fn print(msg: &str) {
-    println!("[plugin] {}", msg);
-}
-
 /// API function: logs a message at the given level
 fn log(level: &str, msg: &str) {
     eprintln!("[plugin:{}] {}", level, msg);
 }
 
 /// API function: reads a file from within the sandbox
-fn read_file(path: &str) -> Result<String, String> {
+fn read_file(path: &str) -> Result<String, Box<EvalAltResult>> {
     let full_path = get_sandbox_root().join(path);
     // SECURITY: Ensure full_path is within SANDBOX_ROOT
     if !full_path.starts_with(get_sandbox_root()) {
-        return Err(format!("Sandbox violation: {} is outside allowed directory", path));
+        return Err(format!("Sandbox violation: {} is outside allowed directory", path).into());
     }
     std::fs::read_to_string(&full_path)
-        .map_err(|e| format!("Failed to read {}: {}", path, e))
+        .map_err(|e| format!("Failed to read {}: {}", path, e).into())
 }
 
 /// API function: writes content to a file within the sandbox
-fn write_file(path: &str, content: &str) -> Result<bool, String> {
+fn write_file(path: &str, content: &str) -> Result<bool, Box<EvalAltResult>> {
     let full_path = get_sandbox_root().join(path);
     if !full_path.starts_with(get_sandbox_root()) {
-        return Err(format!("Sandbox violation: {} is outside allowed directory", path));
+        return Err(format!("Sandbox violation: {} is outside allowed directory", path).into());
     }
     // Ensure parent directory exists
     if let Some(parent) = full_path.parent() {
@@ -64,7 +59,7 @@ fn write_file(path: &str, content: &str) -> Result<bool, String> {
     }
     std::fs::write(&full_path, content)
         .map(|_| true)
-        .map_err(|e| format!("Failed to write {}: {}", path, e))
+        .map_err(|e| format!("Failed to write {}: {}", path, e).into())
 }
 
 /// API function: checks if a file exists within the sandbox
@@ -74,10 +69,10 @@ fn file_exists(path: &str) -> bool {
 }
 
 /// API function: lists files in a directory within the sandbox
-fn list_files(dir: &str) -> Result<Vec<String>, String> {
+fn list_files(dir: &str) -> Result<Vec<String>, Box<EvalAltResult>> {
     let full_path = get_sandbox_root().join(dir);
     if !full_path.starts_with(get_sandbox_root()) {
-        return Err(format!("Sandbox violation: {} is outside allowed directory", dir));
+        return Err(format!("Sandbox violation: {} is outside allowed directory", dir).into());
     }
     let mut entries = Vec::new();
     let dir_entries = std::fs::read_dir(&full_path)
@@ -93,24 +88,24 @@ fn list_files(dir: &str) -> Result<Vec<String>, String> {
 }
 
 /// API function: retrieves a configuration value
-fn get_config(key: &str) -> Result<String, String> {
+fn get_config(key: &str) -> Result<String, Box<EvalAltResult>> {
     // Bridge to anvil's config system — for now return Err("not implemented")
-    Err(format!("get_config('{}') not yet implemented", key))
+    Err(format!("get_config('{}') not yet implemented", key).into())
 }
 
 /// API function: stores a configuration value
-fn set_config(key: &str, value: &str) -> Result<bool, String> {
-    Err(format!("set_config('{}', '{}') not yet implemented", key, value))
+fn set_config(key: &str, value: &str) -> Result<bool, Box<EvalAltResult>> {
+    Err(format!("set_config('{}', '{}') not yet implemented", key, value).into())
 }
 
 /// API function: executes a shell command
-fn run_command(cmd: &str, _args: Array) -> Result<bool, String> {
-    Err("run_command not yet implemented — use exec_module instead".to_string())
+fn run_command(_cmd: &str, _args: Array) -> Result<bool, Box<EvalAltResult>> {
+    Err("run_command not yet implemented — use exec_module instead".into())
 }
 
 /// API function: executes another plugin by name
-fn exec_module(module_name: &str, flag: &str) -> Result<bool, String> {
-    Err(format!("exec_module('{}', '{}') not yet implemented", module_name, flag))
+fn exec_module(module_name: &str, flag: &str) -> Result<bool, Box<EvalAltResult>> {
+    Err(format!("exec_module('{}', '{}') not yet implemented", module_name, flag).into())
 }
 
 /// API function: registers help text for a plugin (name, help_text)
@@ -120,7 +115,13 @@ fn register_help_for(plugin_name: &str, help_text: &str) {
 }
 
 /// API function: executes a shell command string and returns stdout
-fn shell(cmd: &str) -> Result<String, String> {
+///
+/// Returns Result<String, Box<EvalAltResult>> — NOT Result<String, String>.
+/// Rhai only auto-unwraps Ok/auto-throws Err for the former; a plain
+/// Result<T, String> gets treated as an opaque, unusable custom type
+/// (scripts see e.g. "Function not found: split (Result<String,String>, &str)"
+/// instead of a plain string with .split() available).
+fn shell(cmd: &str) -> Result<String, Box<EvalAltResult>> {
     let output = std::process::Command::new("bash")
         .arg("-c")
         .arg(cmd)
@@ -129,7 +130,7 @@ fn shell(cmd: &str) -> Result<String, String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     } else {
-        Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)))
+        Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)).into())
     }
 }
 
@@ -141,7 +142,7 @@ pub struct ScriptEngine {
 impl ScriptEngine {
     /// Creates a new script engine with all Anvil APIs registered.
     pub fn new() -> Self {
-        let mut engine = Engine::new();
+        let engine = Engine::new();
         let mut script_engine = Self { engine };
         script_engine.register_api();
         script_engine
@@ -152,9 +153,13 @@ impl ScriptEngine {
         // Initialize sandbox root
         let _ = get_sandbox_root();
 
-        // print(value) — outputs a value to stdout prefixed with [plugin]
+        // print(value) — Rhai already has a BUILT-IN print() function
+        // routed through on_print(). Registering our own "print" via
+        // register_fn() on top of it causes ambiguous overload
+        // resolution and produces confusing phantom errors on
+        // unrelated later statements. Customize the built-in instead.
         self.engine
-            .register_fn("print", print);
+            .on_print(|msg| println!("[plugin] {}", msg));
 
         // log(level, message) — logs a message at the given level
         self.engine
