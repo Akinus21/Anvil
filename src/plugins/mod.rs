@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod discovery;
 pub mod engine;
+pub mod state;
 
 use std::fs;
 use std::path::PathBuf;
@@ -33,12 +34,12 @@ impl PluginManager {
     }
 
     /// Ensures all required Anvil directories exist, creating them if necessary.
-    /// Creates: ~/.config/anvil, ~/.local/share/anvil/plugins, ~/.local/bin
+    /// Creates: ~/.anvil, ~/.local/share/anvil/plugins, ~/.local/bin
     pub fn ensure_directories() -> Result<(), String> {
-        // ~/.config/anvil (config directory)
+        // ~/.anvil (config directory — matches get_config_dir() in main.rs)
         let config_dir = dirs::home_dir()
-            .map(|h| h.join(".config/anvil"))
-            .unwrap_or_else(|| PathBuf::from(".config/anvil"));
+            .map(|h| h.join(".anvil"))
+            .unwrap_or_else(|| PathBuf::from(".anvil"));
         if !config_dir.exists() {
             fs::create_dir_all(&config_dir)
                 .map_err(|e| format!("failed to create config directory '{}': {}", config_dir.display(), e))?;
@@ -136,8 +137,13 @@ impl PluginManager {
 
         let mut engine = engine::ScriptEngine::new();
 
+        let plugin_dir = script_path
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| ".".to_string());
+
         let result = engine
-            .run_with_args(&source, args)
+            .run_with_args(&source, args, &plugin_dir)
             .map_err(|e| format!("failed to execute plugin '{}': {}", name, e));
 
         // Collect any help text registered during plugin execution

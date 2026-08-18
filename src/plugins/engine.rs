@@ -134,7 +134,17 @@ fn shell(cmd: &str) -> Result<String, Box<EvalAltResult>> {
     }
 }
 
-/// Wrapper around the Rhai script engine with Anvil-specific APIs.
+/// API function: reads a file at an absolute path, unsandboxed.
+///
+/// NOT the same as read_file()/write_file() above, which are
+/// sandboxed to the config-dir-based plugin sandbox root — a
+/// different location than where plugins actually live on disk.
+/// This is meant for reading files that sit alongside a plugin's
+/// own script, e.g. `plugin_dir + "/config.toml"`.
+fn read_path(path: &str) -> Result<String, Box<EvalAltResult>> {
+    std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {}: {}", path, e).into())
+}
 pub struct ScriptEngine {
     engine: Engine,
 }
@@ -204,6 +214,11 @@ impl ScriptEngine {
         // shell(cmd) — executes a shell command string and returns stdout
         self.engine
             .register_fn("shell", shell);
+
+        // read_path(path) — reads a file at an absolute path, unsandboxed
+        // (for reading files alongside a plugin, e.g. its config.toml)
+        self.engine
+            .register_fn("read_path", read_path);
     }
 
     /// Returns a reference to the underlying Rhai engine.
@@ -211,11 +226,14 @@ impl ScriptEngine {
         &mut self.engine
     }
 
-    /// Runs a script with the given arguments available as `args`.
-    pub fn run_with_args(&mut self, script: &str, args: Vec<String>) -> Result<Dynamic, String> {
+    /// Runs a script with the given arguments available as `args`, and
+    /// the plugin's own directory available as `plugin_dir` (so a
+    /// script can find files that sit next to it, e.g. config.toml).
+    pub fn run_with_args(&mut self, script: &str, args: Vec<String>, plugin_dir: &str) -> Result<Dynamic, String> {
         let mut scope = Scope::new();
         let args_array: Vec<Dynamic> = args.into_iter().map(Dynamic::from).collect();
         scope.push("args", args_array);
+        scope.push("plugin_dir", plugin_dir.to_string());
         self.engine.eval_with_scope::<Dynamic>(&mut scope, script)
             .map_err(|e| e.to_string())
     }
