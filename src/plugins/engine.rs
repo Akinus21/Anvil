@@ -130,7 +130,30 @@ fn shell(cmd: &str) -> Result<String, Box<EvalAltResult>> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     } else {
-        Err(format!("Command failed: {}", String::from_utf8_lossy(&output.stderr)).into())
+        // Include BOTH streams: scripts often echo their most useful
+        // diagnostics to stdout (e.g. "explain what went wrong, then
+        // exit 1"), not stderr. Reporting stderr alone can produce a
+        // misleadingly empty "Command failed: " with the actual
+        // explanation silently dropped.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut msg = String::new();
+        if !stdout.trim().is_empty() {
+            msg.push_str(stdout.trim());
+        }
+        if !stderr.trim().is_empty() {
+            if !msg.is_empty() {
+                msg.push_str("\n");
+            }
+            msg.push_str(stderr.trim());
+        }
+        if msg.is_empty() {
+            msg.push_str(&format!(
+                "(no output; exit code {})",
+                output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "unknown".to_string())
+            ));
+        }
+        Err(format!("Command failed: {}", msg).into())
     }
 }
 
