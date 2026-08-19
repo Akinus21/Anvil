@@ -7,6 +7,9 @@ authors = ["akinus"]
 homepage = "https://github.com/Anvil/Anvil"
 
 [dependencies]
+toml = "0.8"
+serde_yaml = "0.9"
+uuid = { version = "1", features = ["v4"] }
 clap = { version = "4.4", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

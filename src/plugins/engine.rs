@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
-use rhai::{Array, Dynamic, Engine, EvalAltResult, Scope};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope};
 
 /// Sandbox root directory for plugin file operations.
 static SANDBOX_ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -168,6 +168,469 @@ fn read_path(path: &str) -> Result<String, Box<EvalAltResult>> {
     std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read {}: {}", path, e).into())
 }
+
+// ============================================================================
+// Structured data: TOML / YAML parsing and serialization
+// ============================================================================
+//
+// These convert into/out of Rhai's native Dynamic/Map/Array types so scripts
+// can just index into the result like any other Rhai map — no bespoke
+// wrapper type, no per-plugin hand-rolled line parsers.
+
+/// Converts a toml::Value into a Rhai Dynamic.
+fn toml_to_dynamic(value: toml::Value) -> Dynamic {
+    match value {
+        toml::Value::String(s) => Dynamic::from(s),
+        toml::Value::Integer(i) => Dynamic::from(i),
+        toml::Value::Float(f) => Dynamic::from(f),
+        toml::Value::Boolean(b) => Dynamic::from(b),
+        toml::Value::Datetime(dt) => Dynamic::from(dt.to_string()),
+        toml::Value::Array(arr) => {
+            let rhai_arr: Array = arr.into_iter().map(toml_to_dynamic).collect();
+            Dynamic::from(rhai_arr)
+        }
+        toml::Value::Table(table) => {
+            let mut map = Map::new();
+            for (k, v) in table {
+                map.insert(k.into(), toml_to_dynamic(v));
+            }
+            Dynamic::from(map)
+        }
+    }
+}
+
+/// Converts a Rhai Dynamic into a toml::Value (best-effort).
+fn dynamic_to_toml(value: &Dynamic) -> Result<toml::Value, Box<EvalAltResult>> {
+    if value.is::<i64>() {
+        Ok(toml::Value::Integer(value.as_int().unwrap()))
+    } else if value.is::<f64>() {
+        Ok(toml::Value::Float(value.as_float().unwrap()))
+    } else if value.is::<bool>() {
+        Ok(toml::Value::Boolean(value.as_bool().unwrap()))
+    } else if value.is::<String>() {
+        Ok(toml::Value::String(value.clone().into_string().unwrap()))
+    } else if value.is::<Array>() {
+        let arr = value.clone().cast::<Array>();
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            out.push(dynamic_to_toml(&item)?);
+        }
+        Ok(toml::Value::Array(out))
+    } else if value.is::<Map>() {
+        let map = value.clone().cast::<Map>();
+        let mut table = toml::map::Map::new();
+        for (k, v) in map {
+            table.insert(k.into(), dynamic_to_toml(&v)?);
+        }
+        Ok(toml::Value::Table(table))
+    } else {
+        Err(format!("Cannot convert Rhai type '{}' to TOML", value.type_name()).into())
+    }
+}
+
+/// Converts a serde_yaml::Value into a Rhai Dynamic.
+fn yaml_to_dynamic(value: serde_yaml::Value) -> Dynamic {
+    match value {
+        serde_yaml::Value::Null => Dynamic::UNIT,
+        serde_yaml::Value::Bool(b) => Dynamic::from(b),
+        serde_yaml::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Dynamic::from(i)
+            } else if let Some(f) = n.as_f64() {
+                Dynamic::from(f)
+            } else {
+                Dynamic::from(n.to_string())
+            }
+        }
+        serde_yaml::Value::String(s) => Dynamic::from(s),
+        serde_yaml::Value::Sequence(seq) => {
+            let rhai_arr: Array = seq.into_iter().map(yaml_to_dynamic).collect();
+            Dynamic::from(rhai_arr)
+        }
+        serde_yaml::Value::Mapping(mapping) => {
+            let mut map = Map::new();
+            for (k, v) in mapping {
+                let key = match k {
+                    serde_yaml::Value::String(s) => s,
+                    other => serde_yaml::to_string(&other).unwrap_or_default().trim().to_string(),
+                };
+                map.insert(key.into(), yaml_to_dynamic(v));
+            }
+            Dynamic::from(map)
+        }
+        serde_yaml::Value::Tagged(tagged) => yaml_to_dynamic(tagged.value),
+    }
+}
+
+/// Converts a Rhai Dynamic into a serde_yaml::Value (best-effort).
+fn dynamic_to_yaml(value: &Dynamic) -> Result<serde_yaml::Value, Box<EvalAltResult>> {
+    if value.is::<i64>() {
+        Ok(serde_yaml::Value::Number(value.as_int().unwrap().into()))
+    } else if value.is::<f64>() {
+        Ok(serde_yaml::Value::Number(
+            serde_yaml::Number::from(value.as_float().unwrap()),
+        ))
+    } else if value.is::<bool>() {
+        Ok(serde_yaml::Value::Bool(value.as_bool().unwrap()))
+    } else if value.is::<String>() {
+        Ok(serde_yaml::Value::String(value.clone().into_string().unwrap()))
+    } else if value.is::<Array>() {
+        let arr = value.clone().cast::<Array>();
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            out.push(dynamic_to_yaml(&item)?);
+        }
+        Ok(serde_yaml::Value::Sequence(out))
+    } else if value.is::<Map>() {
+        let map = value.clone().cast::<Map>();
+        let mut mapping = serde_yaml::Mapping::new();
+        for (k, v) in map {
+            mapping.insert(serde_yaml::Value::String(k.into()), dynamic_to_yaml(&v)?);
+        }
+        Ok(serde_yaml::Value::Mapping(mapping))
+    } else if value.is::<()>() {
+        Ok(serde_yaml::Value::Null)
+    } else {
+        Err(format!("Cannot convert Rhai type '{}' to YAML", value.type_name()).into())
+    }
+}
+
+/// API function: parses a TOML string into a Rhai map/array structure.
+fn parse_toml(text: &str) -> Result<Dynamic, Box<EvalAltResult>> {
+    let value: toml::Value = toml::from_str(text)
+        .map_err(|e| format!("Failed to parse TOML: {}", e))?;
+    Ok(toml_to_dynamic(value))
+}
+
+/// API function: serializes a Rhai map/array structure to a TOML string.
+fn to_toml(value: Dynamic) -> Result<String, Box<EvalAltResult>> {
+    let toml_value = dynamic_to_toml(&value)?;
+    toml::to_string_pretty(&toml_value)
+        .map_err(|e| format!("Failed to serialize TOML: {}", e).into())
+}
+
+/// API function: parses a YAML string into a Rhai map/array structure.
+fn parse_yaml(text: &str) -> Result<Dynamic, Box<EvalAltResult>> {
+    let value: serde_yaml::Value = serde_yaml::from_str(text)
+        .map_err(|e| format!("Failed to parse YAML: {}", e))?;
+    Ok(yaml_to_dynamic(value))
+}
+
+/// API function: serializes a Rhai map/array structure to a YAML string.
+fn to_yaml(value: Dynamic) -> Result<String, Box<EvalAltResult>> {
+    let yaml_value = dynamic_to_yaml(&value)?;
+    serde_yaml::to_string(&yaml_value)
+        .map_err(|e| format!("Failed to serialize YAML: {}", e).into())
+}
+
+/// API function: parses a JSON string into a Rhai map/array structure.
+/// (Rhai has no built-in JSON parser without the `serde_json` feature wired
+/// in explicitly, so this is exposed alongside TOML/YAML for consistency.)
+fn parse_json(text: &str) -> Result<Dynamic, Box<EvalAltResult>> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| format!("Failed to parse JSON: {}", e))?;
+    Ok(json_to_dynamic(value))
+}
+
+/// API function: serializes a Rhai map/array structure to a JSON string.
+fn to_json(value: Dynamic) -> Result<String, Box<EvalAltResult>> {
+    let json_value = dynamic_to_json(&value)?;
+    serde_json::to_string_pretty(&json_value)
+        .map_err(|e| format!("Failed to serialize JSON: {}", e).into())
+}
+
+fn json_to_dynamic(value: serde_json::Value) -> Dynamic {
+    match value {
+        serde_json::Value::Null => Dynamic::UNIT,
+        serde_json::Value::Bool(b) => Dynamic::from(b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Dynamic::from(i)
+            } else if let Some(f) = n.as_f64() {
+                Dynamic::from(f)
+            } else {
+                Dynamic::from(n.to_string())
+            }
+        }
+        serde_json::Value::String(s) => Dynamic::from(s),
+        serde_json::Value::Array(arr) => {
+            let rhai_arr: Array = arr.into_iter().map(json_to_dynamic).collect();
+            Dynamic::from(rhai_arr)
+        }
+        serde_json::Value::Object(obj) => {
+            let mut map = Map::new();
+            for (k, v) in obj {
+                map.insert(k.into(), json_to_dynamic(v));
+            }
+            Dynamic::from(map)
+        }
+    }
+}
+
+fn dynamic_to_json(value: &Dynamic) -> Result<serde_json::Value, Box<EvalAltResult>> {
+    if value.is::<i64>() {
+        Ok(serde_json::Value::from(value.as_int().unwrap()))
+    } else if value.is::<f64>() {
+        Ok(serde_json::Value::from(value.as_float().unwrap()))
+    } else if value.is::<bool>() {
+        Ok(serde_json::Value::from(value.as_bool().unwrap()))
+    } else if value.is::<String>() {
+        Ok(serde_json::Value::from(value.clone().into_string().unwrap()))
+    } else if value.is::<Array>() {
+        let arr = value.clone().cast::<Array>();
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            out.push(dynamic_to_json(&item)?);
+        }
+        Ok(serde_json::Value::Array(out))
+    } else if value.is::<Map>() {
+        let map = value.clone().cast::<Map>();
+        let mut obj = serde_json::Map::new();
+        for (k, v) in map {
+            obj.insert(k.into(), dynamic_to_json(&v)?);
+        }
+        Ok(serde_json::Value::Object(obj))
+    } else if value.is::<()>() {
+        Ok(serde_json::Value::Null)
+    } else {
+        Err(format!("Cannot convert Rhai type '{}' to JSON", value.type_name()).into())
+    }
+}
+
+// ============================================================================
+// "Anything bash can do" — broad host utility API
+// ============================================================================
+
+/// API function: executes a command and returns its exit code, without
+/// failing the script on nonzero exit (unlike shell(), which errors).
+/// Useful for scripts that want to branch on success/failure themselves,
+/// e.g. `if shell_status("which foo") != 0 { ... }`.
+fn shell_status(cmd: &str) -> Result<i64, Box<EvalAltResult>> {
+    let status = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(cmd)
+        .status()
+        .map_err(|e| format!("Failed to execute shell command: {}", e))?;
+    Ok(status.code().unwrap_or(-1) as i64)
+}
+
+/// API function: runs a command with stdio inherited from Anvil itself, so
+/// interactive/full-terminal programs (ssh, vim, less, an interactive
+/// prompt) work normally instead of having their output captured.
+/// Returns the exit code.
+fn shell_interactive(cmd: &str) -> Result<i64, Box<EvalAltResult>> {
+    let status = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(cmd)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .map_err(|e| format!("Failed to execute shell command: {}", e))?;
+    Ok(status.code().unwrap_or(-1) as i64)
+}
+
+/// API function: returns an environment variable's value, or "" if unset.
+fn env_get(key: &str) -> String {
+    std::env::var(key).unwrap_or_default()
+}
+
+/// API function: checks whether an environment variable is set.
+fn env_has(key: &str) -> bool {
+    std::env::var(key).is_ok()
+}
+
+/// API function: sets an environment variable for the current process
+/// (and anything shell()/shell_interactive() subsequently spawns).
+fn env_set(key: &str, value: &str) {
+    std::env::set_var(key, value);
+}
+
+/// API function: returns all environment variables as a Rhai map.
+fn env_vars() -> Map {
+    let mut map = Map::new();
+    for (k, v) in std::env::vars() {
+        map.insert(k.into(), Dynamic::from(v));
+    }
+    map
+}
+
+/// API function: returns the current user's home directory, or "" if
+/// it can't be determined.
+fn home_dir() -> String {
+    dirs::home_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// API function: returns the current working directory.
+fn cwd() -> Result<String, Box<EvalAltResult>> {
+    std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| format!("Failed to get current directory: {}", e).into())
+}
+
+/// API function: joins path segments using the OS-correct separator.
+fn path_join(base: &str, part: &str) -> String {
+    PathBuf::from(base).join(part).to_string_lossy().to_string()
+}
+
+/// API function: finds a binary on PATH, like the `which` command.
+/// Returns "" if not found.
+fn which(bin: &str) -> String {
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// API function: checks if a path exists (file or directory), unsandboxed.
+/// Distinct from file_exists(), which is sandbox-rooted.
+fn path_exists(path: &str) -> bool {
+    PathBuf::from(path).exists()
+}
+
+/// API function: checks if a path is a directory, unsandboxed.
+fn is_dir(path: &str) -> bool {
+    PathBuf::from(path).is_dir()
+}
+
+/// API function: checks if a path is a regular file, unsandboxed.
+fn is_file(path: &str) -> bool {
+    PathBuf::from(path).is_file()
+}
+
+/// API function: creates a directory (and any missing parents), unsandboxed.
+fn mkdir(path: &str) -> Result<bool, Box<EvalAltResult>> {
+    std::fs::create_dir_all(path)
+        .map(|_| true)
+        .map_err(|e| format!("Failed to create directory {}: {}", path, e).into())
+}
+
+/// API function: removes a file, unsandboxed.
+fn remove_file(path: &str) -> Result<bool, Box<EvalAltResult>> {
+    std::fs::remove_file(path)
+        .map(|_| true)
+        .map_err(|e| format!("Failed to remove file {}: {}", path, e).into())
+}
+
+/// API function: removes a directory and everything in it, unsandboxed.
+fn remove_dir(path: &str) -> Result<bool, Box<EvalAltResult>> {
+    std::fs::remove_dir_all(path)
+        .map(|_| true)
+        .map_err(|e| format!("Failed to remove directory {}: {}", path, e).into())
+}
+
+/// API function: copies a file, unsandboxed. Returns bytes copied.
+fn copy_file(from: &str, to: &str) -> Result<i64, Box<EvalAltResult>> {
+    std::fs::copy(from, to)
+        .map(|n| n as i64)
+        .map_err(|e| format!("Failed to copy {} to {}: {}", from, to, e).into())
+}
+
+/// API function: moves/renames a file or directory, unsandboxed.
+fn move_path(from: &str, to: &str) -> Result<bool, Box<EvalAltResult>> {
+    std::fs::rename(from, to)
+        .map(|_| true)
+        .map_err(|e| format!("Failed to move {} to {}: {}", from, to, e).into())
+}
+
+/// API function: lists entries in a directory, unsandboxed. Distinct from
+/// list_files(), which is sandbox-rooted.
+fn read_dir_path(path: &str) -> Result<Vec<String>, Box<EvalAltResult>> {
+    let mut entries = Vec::new();
+    let dir_entries = std::fs::read_dir(path)
+        .map_err(|e| format!("Failed to read directory {}: {}", path, e))?;
+    for entry in dir_entries {
+        if let Ok(entry) = entry {
+            if let Some(name) = entry.path().file_name().and_then(|n| n.to_str()) {
+                entries.push(name.to_string());
+            }
+        }
+    }
+    Ok(entries)
+}
+
+/// API function: returns a file's size in bytes, unsandboxed.
+fn file_size(path: &str) -> Result<i64, Box<EvalAltResult>> {
+    std::fs::metadata(path)
+        .map(|m| m.len() as i64)
+        .map_err(|e| format!("Failed to stat {}: {}", path, e).into())
+}
+
+/// API function: returns a file's last-modified time as a Unix timestamp
+/// (seconds since epoch), unsandboxed.
+fn file_modified(path: &str) -> Result<i64, Box<EvalAltResult>> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Failed to stat {}: {}", path, e))?;
+    let modified = meta.modified()
+        .map_err(|e| format!("Failed to get mtime for {}: {}", path, e))?;
+    let secs = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| format!("Invalid mtime for {}: {}", path, e))?
+        .as_secs();
+    Ok(secs as i64)
+}
+
+/// API function: writes content to an absolute path, unsandboxed
+/// (creating parent directories as needed). Pairs with read_path().
+fn write_path(path: &str, content: &str) -> Result<bool, Box<EvalAltResult>> {
+    let p = PathBuf::from(path);
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create directory: {}", e))?;
+    }
+    std::fs::write(&p, content)
+        .map(|_| true)
+        .map_err(|e| format!("Failed to write {}: {}", path, e).into())
+}
+
+/// API function: appends content to an absolute path, unsandboxed,
+/// creating the file if it doesn't exist.
+fn append_path(path: &str, content: &str) -> Result<bool, Box<EvalAltResult>> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("Failed to open {} for append: {}", path, e))?;
+    file.write_all(content.as_bytes())
+        .map(|_| true)
+        .map_err(|e| format!("Failed to append to {}: {}", path, e).into())
+}
+
+/// API function: sleeps for the given number of milliseconds.
+fn sleep_ms(ms: i64) {
+    if ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+    }
+}
+
+/// API function: returns the current Unix timestamp in seconds.
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// API function: exits the process with the given exit code. Use sparingly —
+/// this terminates Anvil itself, not just the current plugin invocation.
+fn exit_process(code: i64) {
+    std::process::exit(code as i32);
+}
+
+/// API function: returns a random UUID v4 string. Handy for tmp filenames,
+/// correlation IDs, etc.
+fn uuid_v4() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 pub struct ScriptEngine {
     engine: Engine,
 }
@@ -242,6 +705,56 @@ impl ScriptEngine {
         // (for reading files alongside a plugin, e.g. its config.toml)
         self.engine
             .register_fn("read_path", read_path);
+
+        // --- Structured data: TOML / YAML / JSON ---
+        self.engine
+            .register_fn("parse_toml", parse_toml)
+            .register_fn("to_toml", to_toml)
+            .register_fn("parse_yaml", parse_yaml)
+            .register_fn("to_yaml", to_yaml)
+            .register_fn("parse_json", parse_json)
+            .register_fn("to_json", to_json);
+
+        // --- Process execution ---
+        self.engine
+            .register_fn("shell_status", shell_status)
+            .register_fn("shell_interactive", shell_interactive);
+
+        // --- Environment ---
+        self.engine
+            .register_fn("env_get", env_get)
+            .register_fn("env_has", env_has)
+            .register_fn("env_set", env_set)
+            .register_fn("env_vars", env_vars);
+
+        // --- Paths / filesystem (unsandboxed — mirrors what a shell script
+        // could already do; the sandboxed read_file/write_file/etc. above
+        // remain the "safe by default" option for plugins that want it) ---
+        self.engine
+            .register_fn("home_dir", home_dir)
+            .register_fn("cwd", cwd)
+            .register_fn("path_join", path_join)
+            .register_fn("which", which)
+            .register_fn("path_exists", path_exists)
+            .register_fn("is_dir", is_dir)
+            .register_fn("is_file", is_file)
+            .register_fn("mkdir", mkdir)
+            .register_fn("remove_file", remove_file)
+            .register_fn("remove_dir", remove_dir)
+            .register_fn("copy_file", copy_file)
+            .register_fn("move_path", move_path)
+            .register_fn("read_dir_path", read_dir_path)
+            .register_fn("file_size", file_size)
+            .register_fn("file_modified", file_modified)
+            .register_fn("write_path", write_path)
+            .register_fn("append_path", append_path);
+
+        // --- Misc utilities ---
+        self.engine
+            .register_fn("sleep_ms", sleep_ms)
+            .register_fn("now_unix", now_unix)
+            .register_fn("exit_process", exit_process)
+            .register_fn("uuid_v4", uuid_v4);
     }
 
     /// Returns a reference to the underlying Rhai engine.
