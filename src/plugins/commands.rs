@@ -1,6 +1,6 @@
 //! CLI commands for plugin management.
 
-use crate::plugins::PluginManager;
+use crate::plugins::{manifest, PluginManager};
 use std::path::PathBuf;
 
 #[derive(serde::Deserialize)]
@@ -159,6 +159,12 @@ pub fn plugin_remove(name: &str) -> Result<(), String> {
         std::fs::remove_dir_all(&plugin.path).map_err(|e| e.to_string())?;
     } else {
         std::fs::remove_file(&plugin.path).map_err(|e| e.to_string())?;
+    }
+
+    // Clean up any recorded install source too, so a future `plugin
+    // update` doesn't keep checking a plugin id that's no longer here.
+    if let Err(e) = manifest::remove(name) {
+        println!("Warning: removed plugin but failed to clear its manifest entry: {}", e);
     }
 
     println!("Removed plugin '{}'", name);
@@ -374,6 +380,19 @@ pub fn plugin_install(name: &str) -> Result<(), String> {
         }
     }
 
+    // Record where this came from and what version it is, so
+    // `anvil plugin update` has something to compare against later.
+    let manifest = manifest::PluginManifest {
+        id: module.id.clone(),
+        version: module.version.clone(),
+        server_url: repo.server_url.clone(),
+        user: repo.user.clone(),
+        repo: repo.repo.clone(),
+    };
+    if let Err(e) = manifest::write(&module.id, &manifest) {
+        println!("Warning: installed but failed to record install manifest: {}", e);
+    }
+
     println!(
         "Installed plugin '{}' v{} from {}",
         module.id,
@@ -381,4 +400,181 @@ pub fn plugin_install(name: &str) -> Result<(), String> {
         repo_label(repo)
     );
     Ok(())
+}
+
+/// Compares two dotted version strings numerically component-by-component
+/// (e.g. "1.9.0" < "1.10.0", which a plain string compare would get
+/// backwards). Falls back to plain string inequality for anything that
+/// doesn't parse as dotted integers — good enough to detect "different"
+/// even if it can't confidently say "newer" for odd version schemes.
+///
+/// Returns `true` if `remote` is newer than `local`.
+fn is_newer_version(local: &str, remote: &str) -> bool {
+    if local == remote {
+        return false;
+    }
+
+    let parse = |v: &str| -> Option<Vec<u64>> {
+        v.trim_start_matches('v')
+            .split('.')
+            .map(|part| part.parse::<u64>().ok())
+            .collect()
+    };
+
+    match (parse(local), parse(remote)) {
+        (Some(l), Some(r)) => r > l,
+        // Couldn't parse as dotted integers — we already know they
+        // differ (checked above), so treat any difference as an update
+        // rather than silently doing nothing.
+        _ => true,
+    }
+}
+
+/// Updates one or all installed plugins that have an install manifest
+/// (i.e. were installed via `anvil plugin install`). Plugins without a
+/// manifest — added via `anvil plugin add`, or dropped in by hand — are
+/// reported as skipped rather than silently ignored, since there's no
+/// recorded source to check for updates against.
+pub fn plugin_update(name: Option<&str>) -> Result<(), String> {
+    let manager = PluginManager::new();
+    let plugins = manager.discover_plugins();
+
+    if plugins.is_empty() {
+        println!("No plugins installed.");
+        return Ok(());
+    }
+
+    let targets: Vec<_> = match name {
+        Some(n) => {
+            let matched = plugins.iter().find(|p| p.name == n);
+            match matched {
+                Some(p) => vec![p],
+                None => return Err(format!("Plugin '{}' not found", n)),
+            }
+        }
+        None => plugins.iter().collect(),
+    };
+
+    let mut updated = 0;
+    let mut up_to_date = 0;
+    let mut skipped = 0;
+    let mut failed = 0;
+
+    for plugin in targets {
+        // Registry-installed plugins always live in a directory
+        // (plugin_install creates one), so a single-file .rhai plugin
+        // can never have a manifest entry — but that's just the normal
+        // "no recorded source" case below, no special handling needed.
+
+        let Some(local_manifest) = manifest::read(&plugin.name) else {
+            println!("Skipping '{}': no install source recorded (not installed via 'anvil plugin install')", plugin.name);
+            skipped += 1;
+            continue;
+        };
+
+        let repo = local_manifest.repo();
+
+        let registry = match fetch_registry(&repo) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("Failed to check '{}': {}", plugin.name, e);
+                failed += 1;
+                continue;
+            }
+        };
+
+        let Some(remote_module) = registry.modules.iter().find(|m| m.id == local_manifest.id) else {
+            println!(
+                "Skipping '{}': no longer listed in {} — was it removed from the registry?",
+                plugin.name,
+                repo_label(&repo)
+            );
+            skipped += 1;
+            continue;
+        };
+
+        if !is_newer_version(&local_manifest.version, &remote_module.version) {
+            println!("'{}' is up-to-date (v{})", plugin.name, local_manifest.version);
+            up_to_date += 1;
+            continue;
+        }
+
+        println!(
+            "Updating '{}': v{} -> v{}",
+            plugin.name, local_manifest.version, remote_module.version
+        );
+
+        // plugin.rhai is code, not user data — always overwrite it.
+        let rhai_url = crate::commands::repos::construct_raw_url(
+            &repo.server_url,
+            &repo.user,
+            &repo.repo,
+            &format!("{}/plugin.rhai", local_manifest.id),
+        );
+        let rhai_response = match ureq::get(&rhai_url).call() {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("Failed to download plugin.rhai for '{}': {}", plugin.name, e);
+                failed += 1;
+                continue;
+            }
+        };
+        let rhai_content = match rhai_response.into_string() {
+            Ok(content) => content,
+            Err(e) => {
+                eprintln!("Failed to read plugin.rhai for '{}': {}", plugin.name, e);
+                failed += 1;
+                continue;
+            }
+        };
+        if let Err(e) = std::fs::write(plugin.path.join("plugin.rhai"), rhai_content) {
+            eprintln!("Failed to write plugin.rhai for '{}': {}", plugin.name, e);
+            failed += 1;
+            continue;
+        }
+
+        // config.toml is user data (holds local settings) — only fetch it
+        // if the plugin doesn't already have one locally, so an update
+        // never clobbers a hand-edited config.
+        let config_path = plugin.path.join("config.toml");
+        if !config_path.exists() {
+            let config_url = crate::commands::repos::construct_raw_url(
+                &repo.server_url,
+                &repo.user,
+                &repo.repo,
+                &format!("{}/config.toml", local_manifest.id),
+            );
+            if let Ok(resp) = ureq::get(&config_url).call() {
+                if let Ok(content) = resp.into_string() {
+                    if let Err(e) = std::fs::write(&config_path, content) {
+                        println!("Warning: fetched config.toml but failed to write it: {}", e);
+                    }
+                }
+            }
+        }
+
+        let new_manifest = manifest::PluginManifest {
+            id: local_manifest.id.clone(),
+            version: remote_module.version.clone(),
+            server_url: repo.server_url.clone(),
+            user: repo.user.clone(),
+            repo: repo.repo.clone(),
+        };
+        if let Err(e) = manifest::write(&local_manifest.id, &new_manifest) {
+            println!("Warning: updated files but failed to update manifest: {}", e);
+        }
+
+        updated += 1;
+    }
+
+    println!(
+        "\nUpdate complete: {} updated, {} up-to-date, {} skipped, {} failed",
+        updated, up_to_date, skipped, failed
+    );
+
+    if failed > 0 {
+        Err(format!("{} plugin(s) failed to update", failed))
+    } else {
+        Ok(())
+    }
 }

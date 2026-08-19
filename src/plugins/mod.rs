@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod discovery;
 pub mod engine;
+pub mod manifest;
 pub mod state;
 
 use std::fs;

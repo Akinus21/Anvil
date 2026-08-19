@@ -44,6 +44,7 @@ PLUGIN COMMANDS:
     anvil plugin enable <name>     Enable a disabled plugin
     anvil plugin disable <name>    Disable a plugin
     anvil plugin search <query>    Search for plugins
+    anvil plugin update [name]     Update installed plugin(s) from their source repo
 
 REPO COMMANDS:
     anvil add-repo <user/repo>     Add a community repo
@@ -259,9 +260,21 @@ fn main() {
                         0
                     }
                 }
+                "update" => {
+                    // Optional: `anvil plugin update <name>` updates just
+                    // that plugin. With no name, updates every installed
+                    // plugin that has a recorded install source.
+                    let name = positional_args.get(1).map(|s| s.as_str());
+                    if let Err(e) = crate::plugins::commands::plugin_update(name) {
+                        eprintln!("Error: {}", e);
+                        1
+                    } else {
+                        0
+                    }
+                }
                 _ => {
                     eprintln!("Unknown plugin action: {}", action);
-                    eprintln!("Valid actions: list, add, install, remove, search, enable, disable");
+                    eprintln!("Valid actions: list, add, install, remove, search, enable, disable, update");
                     1
                 }
             }
