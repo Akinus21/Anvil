@@ -249,9 +249,8 @@ jobs:
         if: env.BREW_TAP_ENABLED == 'true'
         run: |
           echo "Update homebrew formula step starting"
-          # GITHUB_SERVER_URL is ${{ github.server_url }} (e.g. https://forge.akinus21.com)
-          # Strip the https:// prefix to get just the host
-          SERVER_HOST="$(echo '$GITHUB_SERVER_URL' | sed 's|https://||')"
+          # Hardcode the server host — this Forgejo instance always uses forge.akinus21.com
+          SERVER_HOST="forge.akinus21.com"
           git clone "https://${{ env.TAP_TOKEN }}@${SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
           cd /tmp/tap
           FORMULA_PATH=$(ls Formula/anvil.rb 2>/dev/null || echo "")
@@ -281,7 +280,7 @@ jobs:
         id: push
         run: |
           echo "Push step starting"
-          SERVER_HOST="$(echo '$GITHUB_SERVER_URL' | sed 's|https://||')"
+          SERVER_HOST="forge.akinus21.com"
           git remote set-url origin "https://x-access-token:$GITHUB_TOKEN@${SERVER_HOST}/$GITHUB_REPOSITORY.git"
 
           echo "=== Pushing main ===" > /tmp/push.log
