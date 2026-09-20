@@ -98,6 +98,12 @@ For more information, see: anvil --help"#
                 .num_args(..)
                 .allow_hyphen_values(true)
         )
+        .arg(
+            Arg::new("completions")
+                .long("completions")
+                .help("Print completion candidates for a plugin action")
+                .num_args(2)
+        )
 }
 
 fn get_config_dir() -> PathBuf {
@@ -140,9 +146,18 @@ fn main() {
     let doctor = matches.get_flag("doctor");
     let build_command = matches.get_flag("build-command");
     let positional = matches.get_one::<String>("positional").cloned();
-    let positional_args: Vec<_> = matches.get_many::<String>("positional-args")
+    let positional_args: Vec<_> = matches
+        .get_many::<String>("positional-args")
         .map(|v| v.map(|s| s.to_string()).collect())
         .unwrap_or_default();
+
+    let completions: Option<(String, String)> =
+        matches.get_many::<String>("completions").map(|v| {
+            let mut parts = v.map(|s| s.to_string());
+            let plugin = parts.next().unwrap();
+            let action = parts.next().unwrap();
+            (plugin, action)
+        });
 
     let exit_code = match () {
         // Debug flag - already handled above
@@ -151,6 +166,23 @@ fn main() {
         // Built-in commands
         _ if doctor => doctor::execute(&config_dir, false),
         _ if build_command => build_command::execute(&config_dir),
+
+        // --completions <plugin> <action>: print completion candidates for a plugin action
+        _ if completions.is_some() => {
+            let (plugin, action) = completions.unwrap();
+            match plugin_manager.run_completions(&plugin, &action) {
+                Ok(candidates) => {
+                    for c in candidates {
+                        println!("{}", c);
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("Error: {}", e);
+                    1
+                }
+            }
+        }
 
         // Repo subcommand: anvil add-repo <user/repo>
         _ if positional.as_deref() == Some("add-repo") => {

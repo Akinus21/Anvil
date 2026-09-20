@@ -145,12 +145,70 @@ impl PluginManager {
 
         let result = engine
             .run_with_args(&source, args, &plugin_dir)
-            .map_err(|e| format!("failed to execute plugin '{}': {}", name, e));
+            .map_err(|e| format!("failed to execute plugin '{}': {}", name, e))?;
+
+        // If the script returned our completion marker, it was a dry-run
+        // for completions enumeration — discard the real plugin logic result.
+        if result
+            .clone()
+            .as_string()
+            .map(|s| s == engine::COMPLETION_MARKER)
+            .unwrap_or(false)
+        {
+            return Err("completion-mode".to_string());
+        }
 
         // Collect any help text registered during plugin execution
         let _plugin_help = engine::get_all_plugin_help();
 
-        result
+        Ok(result)
+    }
+
+    /// Runs a plugin in completion-registration mode and returns the
+    /// completions it registered. The plugin's actual logic is skipped —
+    /// only its register_completion() calls are executed.
+    pub fn run_completions(&self, name: &str, action: &str) -> Result<Vec<String>, String> {
+        // Find plugin by name
+        let plugin = self
+            .plugins
+            .iter()
+            .find(|p| p.name == name && p.enabled)
+            .ok_or_else(|| format!("plugin not found or disabled: {}", name))?;
+
+        let path = &plugin.path;
+
+        let script_path: PathBuf = if path.is_dir() {
+            path.join("plugin.rhai")
+        } else {
+            path.clone()
+        };
+
+        if !script_path.is_file() {
+            return Err(format!("plugin script not found: {}", script_path.display()));
+        }
+
+        // Clear any prior completions for this plugin before re-registering
+        state::clear_completions(name).ok();
+
+        let source = fs::read_to_string(&script_path)
+            .map_err(|e| format!("failed to read plugin script: {}", e))?;
+
+        let mut engine = engine::ScriptEngine::new();
+
+        let plugin_dir = script_path
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| ".".to_string());
+
+        // Run with the action as the argument so the plugin knows what
+        // position we're completing for (e.g. "update" or "start")
+        let args = vec![name.to_string(), action.to_string()];
+        let _ = engine.run_with_args(&source, args, &plugin_dir);
+
+        // Collect whatever the plugin registered
+        let completions = state::get_completions(name);
+        let for_action = completions.get(action).cloned().unwrap_or_default();
+        Ok(for_action)
     }
 
     /// Returns all registered plugin help texts.

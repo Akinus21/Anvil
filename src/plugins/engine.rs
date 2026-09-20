@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope};
+use super::state;
 
 /// Sandbox root directory for plugin file operations.
 static SANDBOX_ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -112,6 +113,24 @@ fn exec_module(module_name: &str, flag: &str) -> Result<bool, Box<EvalAltResult>
 fn register_help_for(plugin_name: &str, help_text: &str) {
     let help_map = get_plugin_help();
     help_map.write().unwrap().insert(plugin_name.to_string(), help_text.to_string());
+}
+
+/// Marker returned by register_completion to signal the engine should stop early.
+pub const COMPLETION_MARKER: &str = "__COMPLETION_MARKER__";
+
+/// API function: registers shell completion candidates for a plugin action.
+/// Called by plugins during a --completions dry-run to advertise what
+/// completions they support for a given action/position.
+///
+/// Returns a magic string that the engine recognises and short-circuits on,
+/// so the plugin's real logic never runs during completion enumeration.
+fn register_completion(plugin_name: &str, action: &str, candidates: Array) -> Result<String, Box<EvalAltResult>> {
+    let mut candidates_vec: Vec<String> = Vec::new();
+    for d in candidates {
+        candidates_vec.push(d.into_string().unwrap());
+    }
+    state::register_completion(plugin_name, action, candidates_vec)?;
+    Ok(COMPLETION_MARKER.to_string())
 }
 
 /// API function: executes a shell command string and returns stdout
@@ -696,6 +715,10 @@ impl ScriptEngine {
         // register_help(name, help_text) — registers help text for a plugin
         self.engine
             .register_fn("register_help", register_help_for);
+
+        // register_completion(plugin, action, candidates) — registers shell completion candidates
+        self.engine
+            .register_fn("register_completion", register_completion);
 
         // shell(cmd) — executes a shell command string and returns stdout
         self.engine

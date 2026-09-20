@@ -1,9 +1,10 @@
-//! Persisted plugin state — tracks which plugins are disabled.
+//! Persisted plugin state — tracks which plugins are disabled, and
+//! registered shell completions for dynamic plugin-provided completions.
 //!
 //! Stored at `~/.anvil/plugin_state.json`. Plugins not listed here are
 //! treated as enabled by default (matches prior always-enabled behavior).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -12,6 +13,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Default)]
 struct PluginState {
     disabled: Vec<String>,
+    /// Dynamic shell completions registered by plugins.
+    /// Map<plugin_name, Map<action, candidates>>
+    completions: HashMap<String, HashMap<String, Vec<String>>>,
 }
 
 /// Returns the path to the plugin state file (`~/.anvil/plugin_state.json`).
@@ -64,4 +68,31 @@ pub fn enable(name: &str) -> Result<(), String> {
         save(&state)?;
     }
     Ok(())
+}
+
+// ===========================================================================
+// Dynamic shell completions
+// ===========================================================================
+
+/// Returns all registered completions for a plugin, or empty map if none.
+pub fn get_completions(plugin: &str) -> HashMap<String, Vec<String>> {
+    load().completions.get(plugin).cloned().unwrap_or_default()
+}
+
+/// Registers a completion candidate for a plugin+action.
+/// Overwrites any prior candidate for that (plugin, action) pair.
+pub fn register_completion(plugin: &str, action: &str, candidates: Vec<String>) -> Result<(), String> {
+    let mut state = load();
+    state.completions
+        .entry(plugin.to_string())
+        .or_default()
+        .insert(action.to_string(), candidates);
+    save(&state)
+}
+
+/// Clears all completions for a plugin (call before re-registering on update).
+pub fn clear_completions(plugin: &str) -> Result<(), String> {
+    let mut state = load();
+    state.completions.remove(plugin);
+    save(&state)
 }
