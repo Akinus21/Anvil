@@ -249,9 +249,8 @@ jobs:
         if: env.BREW_TAP_ENABLED == 'true'
         run: |
           echo "Update homebrew formula step starting"
-          # Hardcode the server host — this Forgejo instance always uses forge.akinus21.com
-          SERVER_HOST="forge.akinus21.com"
-          git clone "https://${{ env.TAP_TOKEN }}@${SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
+          # Use ${{ github.token }} directly — Forgejo Actions expands ${{ }} in run blocks
+          git clone "https://${{ github.token }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
           cd /tmp/tap
           FORMULA_PATH=$(ls Formula/anvil.rb 2>/dev/null || echo "")
           if [ -z "$FORMULA_PATH" ]; then
@@ -273,15 +272,14 @@ jobs:
           git config user.name "$BOT_NAME"
           git add -A
           git commit -m "chore: bump anvil to v$VER"
-          git push "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" main
+          git push "https://${{ github.token }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" main
           echo "Formula updated and pushed"
 
       - name: Push
         id: push
         run: |
           echo "Push step starting"
-          SERVER_HOST="forge.akinus21.com"
-          git remote set-url origin "https://x-access-token:$GITHUB_TOKEN@${SERVER_HOST}/$GITHUB_REPOSITORY.git"
+          git remote set-url origin "https://x-access-token:${{ github.token }}@forge.akinus21.com/${{ github.repository }}.git"
 
           echo "=== Pushing main ===" > /tmp/push.log
           git push origin HEAD:main >> /tmp/push.log 2>&1
