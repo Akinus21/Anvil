@@ -249,26 +249,11 @@ jobs:
         if: env.BREW_TAP_ENABLED == 'true'
         run: |
           echo "Update homebrew formula step starting"
-
-          # Validate required configuration — fail fast with a clear message
-          # instead of silently skipping when secrets/vars are missing.
-          TAP_TOKEN_VAL="${{ env.TAP_TOKEN }}"
-          BREW_TAP_REPO_VAL="${{ env.BREW_TAP_REPO }}"
-          if [ -z "$TAP_TOKEN_VAL" ]; then
-            echo "FATAL: TAP_TOKEN is empty — set it as a repository secret."
-            exit 1
-          fi
-          if [ -z "$BREW_TAP_REPO_VAL" ]; then
-            echo "FATAL: BREW_TAP_REPO is empty — set it as a repository variable (e.g. akinus/homebrew-akinus21-forge)."
-            exit 1
-          fi
-
           GITHUB_SERVER_HOST="${GITHUB_SERVER_URL#https://}"
-          TAP_GIT_URL="https://${TAP_TOKEN_VAL}@${GITHUB_SERVER_HOST}/${BREW_TAP_REPO_VAL}.git"
           echo "Cloning tap repo..."
           echo "Host: ${GITHUB_SERVER_HOST}"
-          echo "Repo: ${BREW_TAP_REPO_VAL}"
-          git clone "$TAP_GIT_URL" /tmp/tap 2>&1 || { echo "CLONE_FAILED exit=$?"; exit 1; }
+          echo "Repo: ${{ env.BREW_TAP_REPO }}"
+          git clone "https://$GITHUB_TOKEN@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" /tmp/tap 2>&1 || { echo "CLONE_FAILED exit=$?"; exit 1; }
           echo "Clone succeeded"
           cd /tmp/tap
           FORMULA_PATH=$(ls Formula/anvil.rb 2>/dev/null || echo "")
@@ -293,7 +278,7 @@ jobs:
           git commit -m "chore: bump anvil to v$VER"
           echo "=== Pushing ==="
           echo "Push URL host: ${GITHUB_SERVER_HOST}"
-          git push "$TAP_GIT_URL" main 2>&1 || { echo "PUSH_FAILED exit=$?"; exit 1; }
+          git push "https://$GITHUB_TOKEN@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" main 2>&1 || { echo "PUSH_FAILED exit=$?"; exit 1; }
           echo "Push succeeded"
           echo "Formula updated and pushed"
 
