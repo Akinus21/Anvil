@@ -10,8 +10,6 @@ on:
 
 env:
   GITHUB_TOKEN:       ${{ github.token }}
-  GITHUB_SERVER_URL:  ${{ github.server_url }}
-  GITHUB_REPOSITORY: ${{ github.repository }}
   BOT_NAME:          ${{ vars.BOT_NAME || 'devops-bot' }}
   BOT_EMAIL:         ${{ vars.BOT_EMAIL || 'devops-bot@akinus21.com' }}
   BREW_TAP_ENABLED:  ${{ vars.BREW_TAP_ENABLED || 'false' }}
@@ -248,10 +246,17 @@ jobs:
       - name: Update homebrew formula
         if: env.BREW_TAP_ENABLED == 'true'
         run: |
-          echo "Update homebrew formula step starting"
+          echo "=== Brew step debug ==="
+          echo "GITHUB_REPOSITORY='$GITHUB_REPOSITORY'"
+          echo "GITHUB_SERVER_URL='$GITHUB_SERVER_URL'"
+          echo "BREW_TAP_REPO='$BREW_TAP_REPO'"
+          echo "VER='${{ steps.version.outputs.NEW_VERSION }}'"
+          echo "========================"
           # Use ${{ github.token }} directly — Forgejo Actions expands ${{ }} in run blocks
-          git clone "https://${{ github.token }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
+          git clone "https://${{ github.token }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" /tmp/tap 2>&1 || { echo "CLONE_FAILED"; exit 1; }
           cd /tmp/tap
+          echo "=== Tap contents ==="
+          ls -la Formula/ 2>&1 || { echo "FORMULA_DIR_MISSING"; exit 1; }
           FORMULA_PATH=$(ls Formula/anvil.rb 2>/dev/null || echo "")
           if [ -z "$FORMULA_PATH" ]; then
             echo "ERROR: Formula not found in tap"
@@ -259,20 +264,27 @@ jobs:
           fi
           echo "Found formula: $FORMULA_PATH"
           VER=${{ steps.version.outputs.NEW_VERSION }}
+          echo "Updating to version: $VER"
           sed -i "s/^  version \".*\"/  version \"$VER\"/" "$FORMULA_PATH"
-          sed -i "s|^  url \".*\"|  url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER\"|" "$FORMULA_PATH"
-          SOURCE_SHA=$(curl -sL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER" | shasum -a 256 | cut -d' ' -f1)
-          sed -i "s/^  sha256 \"[^\"]*\"/  sha256 \"$SOURCE_SHA\"/" "$FORMULA_PATH"
-          sed -i "s|root_url \".*\"|root_url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER\"|" "$FORMULA_PATH"
-          sed -i "s/x86_64_linux: \"[^\"]*\"/x86_64_linux: \"${{ steps.shasums.outputs.X86_64_SHA }}\"/" "$FORMULA_PATH"
-          sed -i "s/arm64_linux:  \"[^\"]*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
-          rm -f /tmp/tap/Formula/anvil.rb.bak
+          SOURCE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER"
+          echo "Source URL: $SOURCE_URL"
+          SOURCE_SHA=$(curl -sL "$SOURCE_URL" | shasum -a 256 | cut -d' ' -f1)
+          echo "Source SHA: $SOURCE_SHA"
+          sed -i "s|^  url \".*\"|  url \"$SOURCE_URL\"|" "$FORMULA_PATH"
+          sed -i "s/^  sha256 \".*\"/  sha256 \"$SOURCE_SHA\"/" "$FORMULA_PATH"
+          ROOT_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER"
+          sed -i "s|root_url \".*\"|root_url \"$ROOT_URL\"|" "$FORMULA_PATH"
+          sed -i "s|x86_64_linux: \".*\"|x86_64_linux: \"${{ steps.shasums.outputs.X86_64_SHA }}\"|" "$FORMULA_PATH"
+          sed -i "s/arm64_linux:  \".*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
+          echo "=== Updated formula ==="
           cat "$FORMULA_PATH"
           git config user.email "$BOT_EMAIL"
           git config user.name "$BOT_NAME"
           git add -A
           git commit -m "chore: bump anvil to v$VER"
-          git push "https://${{ github.token }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" main
+          echo "=== Pushing ==="
+          git push "https://${{ github.token }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" main 2>&1
+          echo "Push exit code: $?"
           echo "Formula updated and pushed"
 
       - name: Push
