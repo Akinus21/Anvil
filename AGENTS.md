@@ -142,9 +142,9 @@ Auth: `-H "Authorization: token $GITHUB_TOKEN"`
 
 ## Homebrew Formula (when BREW_TAP_ENABLED=true)
 
-1. Clone tap repo: `git clone https://$TAP_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git /tmp/tap`
+1. Clone tap repo: `git clone https://$GITHUB_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git /tmp/tap`
 2. Update Formula/ file with new version and bottle shas
-3. Commit and push: `git push https://$TAP_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git main`
+3. Commit and push: `git push https://$GITHUB_TOKEN@forge.akinus21.com/$BREW_TAP_REPO.git main`
 
 ---
 
