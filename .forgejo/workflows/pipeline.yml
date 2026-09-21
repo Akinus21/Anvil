@@ -250,7 +250,12 @@ jobs:
         run: |
           echo "Update homebrew formula step starting"
           GITHUB_SERVER_HOST="${GITHUB_SERVER_URL#https://}"
-          git clone "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
+          echo "Cloning tap repo..."
+          echo "Host: ${GITHUB_SERVER_HOST}"
+          echo "Repo: ${{ env.BREW_TAP_REPO }}"
+          echo "Token present: $([ -n '${{ env.TAP_TOKEN }}' ] && echo yes || echo no)"
+          git clone "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" /tmp/tap 2>&1 || { echo "CLONE_FAILED exit=$?"; exit 1; }
+          echo "Clone succeeded"
           cd /tmp/tap
           FORMULA_PATH=$(ls Formula/anvil.rb 2>/dev/null || echo "")
           if [ -z "$FORMULA_PATH" ]; then
@@ -272,7 +277,10 @@ jobs:
           git config user.name "$BOT_NAME"
           git add -A
           git commit -m "chore: bump anvil to v$VER"
-          git push "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" main
+          echo "=== Pushing ==="
+          echo "Push URL host: ${GITHUB_SERVER_HOST}"
+          git push "https://${{ env.TAP_TOKEN }}@${GITHUB_SERVER_HOST}/${{ env.BREW_TAP_REPO }}.git" main 2>&1 || { echo "PUSH_FAILED exit=$?"; exit 1; }
+          echo "Push succeeded"
           echo "Formula updated and pushed"
 
       - name: Push
