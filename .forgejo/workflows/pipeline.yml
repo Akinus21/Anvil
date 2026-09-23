@@ -250,11 +250,7 @@ jobs:
         run: |
           echo "Update homebrew formula step starting"
           GITHUB_SERVER_HOST="${GITHUB_SERVER_URL#https://}"
-          echo "Cloning tap repo..."
-          echo "Host: forge.akinus21.com"
-          echo "Repo: ${{ env.BREW_TAP_REPO }}"
-          git clone "https://${{ secrets.TAP_TOKEN }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" /tmp/tap 2>&1 || { echo "CLONE_FAILED exit=$?"; exit 1; }
-          echo "Clone succeeded"
+          git clone "https://${{ secrets.TAP_TOKEN }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" /tmp/tap
           cd /tmp/tap
           FORMULA_PATH=$(ls Formula/anvil.rb 2>/dev/null || echo "")
           if [ -z "$FORMULA_PATH" ]; then
@@ -266,25 +262,24 @@ jobs:
           sed -i "s/^  version \".*\"/  version \"$VER\"/" "$FORMULA_PATH"
           sed -i "s|^  url \".*\"|  url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER\"|" "$FORMULA_PATH"
           SOURCE_SHA=$(curl -sL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER" | shasum -a 256 | cut -d' ' -f1)
-          sed -i "s/^  sha256 \".*\"/  sha256 \"$SOURCE_SHA\"/" "$FORMULA_PATH"
+          sed -i "s/^  sha256 \"[^\"]*\"/  sha256 \"$SOURCE_SHA\"/" "$FORMULA_PATH"
           sed -i "s|root_url \".*\"|root_url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER\"|" "$FORMULA_PATH"
-          sed -i "s/x86_64_linux: \".*\"/x86_64_linux: \"${{ steps.shasums.outputs.X86_64_SHA }}\"/" "$FORMULA_PATH"
-          sed -i "s/arm64_linux: \".*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
+          sed -i "s/x86_64_linux: \"[^\"]*\"/x86_64_linux: \"${{ steps.shasums.outputs.X86_64_SHA }}\"/" "$FORMULA_PATH"
+          sed -i "s/arm64_linux:  \"[^\"]*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
           rm -f /tmp/tap/Formula/anvil.rb.bak
           cat "$FORMULA_PATH"
           git config user.email "$BOT_EMAIL"
           git config user.name "$BOT_NAME"
           git add -A
           git commit -m "chore: bump anvil to v$VER"
-          echo "=== Pushing ==="
-          git push "https://${{ secrets.TAP_TOKEN }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" main 2>&1 || { echo "PUSH_FAILED exit=$?"; exit 1; }
+          git push "https://${{ secrets.TAP_TOKEN }}@forge.akinus21.com/${{ env.BREW_TAP_REPO }}.git" main
           echo "Formula updated and pushed"
 
       - name: Push
         id: push
         run: |
           echo "Push step starting"
-          git remote set-url origin "https://x-access-token:$GITHUB_TOKEN@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY.git"
+          git remote set-url origin "https://x-access-token:$GITHUB_TOKEN@forge.akinus21.com/$GITHUB_REPOSITORY.git"
 
           echo "=== Pushing main ===" > /tmp/push.log
           git push origin HEAD:main >> /tmp/push.log 2>&1
