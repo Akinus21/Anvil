@@ -269,7 +269,7 @@ jobs:
           sed -i "s/^  sha256 \".*\"/  sha256 \"$SOURCE_SHA\"/" "$FORMULA_PATH"
           sed -i "s|root_url \".*\"|root_url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER\"|" "$FORMULA_PATH"
           sed -i "s/x86_64_linux: \".*\"/x86_64_linux: \"${{ steps.shasums.outputs.X86_64_SHA }}\"/" "$FORMULA_PATH"
-          sed -i "s/arm64_linux:  \".*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
+          sed -i "s/arm64_linux: \".*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
           rm -f /tmp/tap/Formula/anvil.rb.bak
           cat "$FORMULA_PATH"
           git config user.email "$BOT_EMAIL"
