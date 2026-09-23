@@ -260,10 +260,10 @@ jobs:
           echo "Found formula: $FORMULA_PATH"
           VER=${{ steps.version.outputs.NEW_VERSION }}
           sed -i "s/^  version \".*\"/  version \"$VER\"/" "$FORMULA_PATH"
-          sed -i "s|^  url \".*\"|  url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER\"|" "$FORMULA_PATH"
-          SOURCE_SHA=$(curl -sL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER/anvil-v$VER" | shasum -a 256 | cut -d' ' -f1)
+          sed -i "s|^  url \".*\"|  url \"https://forge.akinus21.com/akinus/anvil/releases/download/v$VER/anvil-v$VER\"|" "$FORMULA_PATH"
+          SOURCE_SHA=$(curl -sL "https://forge.akinus21.com/akinus/anvil/releases/download/v$VER/anvil-v$VER" | shasum -a 256 | cut -d' ' -f1)
           sed -i "s/^  sha256 \"[^\"]*\"/  sha256 \"$SOURCE_SHA\"/" "$FORMULA_PATH"
-          sed -i "s|root_url \".*\"|root_url \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VER\"|" "$FORMULA_PATH"
+          sed -i "s|root_url \".*\"|root_url \"https://forge.akinus21.com/akinus/anvil/releases/download/v$VER\"|" "$FORMULA_PATH"
           sed -i "s/x86_64_linux: \"[^\"]*\"/x86_64_linux: \"${{ steps.shasums.outputs.X86_64_SHA }}\"/" "$FORMULA_PATH"
           sed -i "s/arm64_linux:  \"[^\"]*\"/arm64_linux:  \"${{ steps.shasums.outputs.ARM64_SHA }}\"/" "$FORMULA_PATH"
           rm -f /tmp/tap/Formula/anvil.rb.bak
